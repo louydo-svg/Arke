@@ -661,7 +661,7 @@ fn app_main(mut args: Args) {
         if bench.is_none() {
             let (pending_tx, pending_rx) = flume::bounded(1);
             explorer::spawn_thread("update-cleanup", move || {
-                let pending = update::clean_up_old();
+                let pending = (!build_info::RELEASES_REPO.is_empty()).then(update::clean_up_old).flatten();
                 if pending.is_some() {
                     update_quiet::probe_install_folder();
                 }
@@ -684,6 +684,7 @@ fn app_main(mut args: Args) {
                     cx.update(|cx| update_quiet::restore(file, cx));
                 }
                 loop {
+                    if build_info::RELEASES_REPO.is_empty() { break; }
                     cx.update(update::auto_check);
                     cx.background_executor()
                         .timer(Duration::from_secs(3600))

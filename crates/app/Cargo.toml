@@ -19,6 +19,9 @@ name = "arke"
 path = "src/main.rs"
 
 [dependencies]
+url = "2.5"
+regex = "1"
+tempfile.workspace = true
 arke-core.workspace = true
 arke-lang.workspace = true
 arke-notes.workspace = true

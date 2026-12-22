@@ -391,6 +391,7 @@ impl Explorer {
                 self.invoke_shell_menu(session, id, others, menu.position, window);
             }
             C::TogglePin => self.toggle_favorite(&targets, cx),
+            C::AddBookmark => self.bookmark_targets(&targets, cx),
         }
         cx.notify();
     }

@@ -46,6 +46,7 @@ mod events;
 mod extract_undo;
 mod facts;
 mod favorite_ops;
+mod favorites_bar;
 mod filters;
 mod flow;
 mod fold;
@@ -1047,6 +1048,7 @@ impl RowFold {
 }
 
 pub(crate) struct Explorer {
+    bookmarks: favorites_bar::Panel,
     pub(crate) services: Services,
     events_tx: flume::Sender<AppEvent>,
     dir_service: DirService,
@@ -1581,6 +1583,7 @@ impl Explorer {
             owner: Self::owner_from(window),
             renaming: None,
             rename_in_flight: None,
+            bookmarks: Default::default(),
             context_menu: menu::Menus::default(),
             archives: menu::Archives::new(),
             awaited: ops::Awaited::new(),

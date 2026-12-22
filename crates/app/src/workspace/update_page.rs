@@ -150,6 +150,10 @@ fn body(
             .children(repository)
             .into_any_element();
     }
+    if !source {
+        return div().text_color(theme::text_muted())
+            .child("Arke-F 客製版已停用官方更新。").into_any_element();
+    }
     let no_source = !source;
     let current = s.update_channel();
     let channel = choice_with(

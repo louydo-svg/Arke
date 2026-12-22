@@ -7,6 +7,9 @@
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px};
 
 use super::*;
+
+#[path = "../explorer/favorites_bar/ui_tests.rs"]
+mod bookmarks_ui;
 use crate::settings::{Settings, SettingsStore};
 
 /// Too long for a tile.

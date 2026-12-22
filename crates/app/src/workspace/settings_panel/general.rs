@@ -13,6 +13,30 @@ use crate::assets::Icon;
 use crate::settings::Language;
 use crate::theme;
 
+pub(super) fn favorites_bar(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let action = |id: &'static str, label: &'static str, import: bool| {
+        crate::components::Button::new(id, label)
+            .key_stop()
+            .on_click(cx.listener(move |panel, _: &gpui::ClickEvent, window, cx| {
+                if let Some(ws) = panel.workspace.upgrade() {
+                    let view = ws.read(cx).active_view().clone();
+                    view.update(cx, |v, cx| v.bookmark_transfer(import, window, cx));
+                }
+            }))
+    };
+    card(
+        Icon::Pin,
+        "上方書籤列",
+        Some(Cow::Owned(crate::explorer::Explorer::bookmark_status(cx))),
+        div()
+            .flex()
+            .gap(theme::s_8())
+            .child(action("favorites-import", "匯入 HTML…", true))
+            .child(action("favorites-export", "匯出 HTML…", false))
+            .into_any_element(),
+    )
+}
+
 /// The languages, the system's first, then those of `arke_lang` in its order. Language names are
 /// written in their own language (`Lang::native`), so every locale shows the same ones.
 pub(super) fn language_options() -> Vec<(Language, Cow<'static, str>)> {

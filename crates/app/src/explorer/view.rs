@@ -340,6 +340,7 @@ impl Render for Explorer {
                     // Split view: the active side's paper is faintly tinted too, under its rows,
                     // beside its accent edge (D779).
                     .children((self.pane.split && self.pane.active).then(active_tint))
+                    .child(self.bookmarks_bar(window, cx))
                     .child(self.render_pane_bar(window, cx))
                     .child(
                         div()

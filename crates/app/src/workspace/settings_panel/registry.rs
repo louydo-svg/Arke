@@ -529,6 +529,13 @@ pub(super) static ROWS: &[Row] = &[
         &s.language
     ))),
     Row::new(
+        (P::General, G::GeneralTop, 20),
+        "favorites-bar",
+        "sidebar.favorites",
+        general::favorites_bar,
+    )
+    .words(&["HTML","Clover","書籤","最愛列","匯入","匯出"]),
+    Row::new(
         (P::General, G::Startup, 10),
         "autostart",
         startup::AUTOSTART_TITLE,

@@ -717,6 +717,7 @@ impl Explorer {
                 ),
                 MenuEntry::Separator,
                 item(pin_label(pinned), None, C::TogglePin),
+                item("加入上方我的最愛", None, C::AddBookmark),
                 // The folder's own, as Alt+Enter with nothing selected; Windows' would open
                 // Explorer's dialog from "Show more options" otherwise.
                 item(
@@ -783,6 +784,7 @@ impl Explorer {
             ));
             entries.push(MenuEntry::Separator);
             entries.push(item(pin_label(pinned), None, C::TogglePin));
+            entries.push(item("加入上方我的最愛", None, C::AddBookmark));
             // Network folders can be added to whole-PC search on their own, so large shares needn't
             // be indexed whole.
             if let Some(searched) = net_search {
@@ -938,6 +940,7 @@ impl Explorer {
             entries.push(super::open_with::open_with_submenu(apps));
             // A file can be a favorite too (#348), a row of the sidebar's list that opens it.
             entries.push(item(file_pin_label(pinned), None, C::TogglePin));
+            entries.push(item("加入上方我的最愛", None, C::AddBookmark));
         }
         entries.push(item(
             lab("shelf", t!("menu.add_to_shelf")),

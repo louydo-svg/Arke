@@ -1350,6 +1350,7 @@ impl UpdateState {
 
 /// Check for updates in the background; results go to [`UpdateState`].
 pub(crate) fn start_check(channel: Channel, cx: &mut App) {
+    if !cfg!(test) && build_info::RELEASES_REPO.is_empty() { return; }
     if matches!(
         UpdateState::get(cx),
         UpdateState::Checking | UpdateState::Downloading(..)
@@ -1410,6 +1411,7 @@ pub(crate) fn checked(
 /// Download and swap in the new version in the background; progress and result go to
 /// [`UpdateState`].
 pub(crate) fn start_download(release: Release, cx: &mut App) {
+    if !cfg!(test) && build_info::RELEASES_REPO.is_empty() { return; }
     // Chosen by hand: a background download or its next try stops.
     crate::update_quiet::stop(cx);
     UpdateState::set(
@@ -1789,6 +1791,7 @@ pub(crate) fn auto_check(cx: &mut App) {
 /// (`platform::sys::replaced_program`, one link read), and only then is the new program asked its
 /// version, on a thread of its own.
 pub(crate) fn landed_while_resident(cx: &mut App) {
+    if !cfg!(test) && build_info::RELEASES_REPO.is_empty() { return; }
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST_LOOK: AtomicU64 = AtomicU64::new(0);
     if package_manager().is_none() || matches!(UpdateState::get(cx), UpdateState::Ready(..)) {
