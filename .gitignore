@@ -3,3 +3,5 @@
 /dist
 /dist-fast
 /Release/Arke-F.exe
+/Release/*
+!/Release/Arke-F-Updater.exe

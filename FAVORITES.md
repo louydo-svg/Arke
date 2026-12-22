@@ -1,6 +1,19 @@
 # Arke-F 的上方「我的最愛」
 
-以 [Koimsurai/Arke 0.14.1 的 06c1ea9](https://github.com/Koimsurai/Arke/commit/06c1ea9) 為基礎。本機開發分支為 `arke-f`。本機資料夾叫 ARKE-F，GitHub Desktop 可能仍顯示原專案名稱 Arke。
+`arke-f` 開發分支已合併 [Koimsurai/Arke 0.14.2](https://github.com/Koimsurai/Arke/releases/tag/v0.14.2)，保留上方最愛列及停用官方自動更新的修改。
+
+## 雙擊更新與攜帶方式
+
+從 GitHub [下載 Arke-F-Updater.exe](https://github.com/louydo-svg/Arke/raw/refs/heads/arke-f/Release/Arke-F-Updater.exe) 後，請放在現有的 Arke-F.exe 旁邊。這個工具用於更新已經存在的主程式，首次自行編譯請見下方「在 Windows 重新編譯」。
+
+只帶走 Release 裡的 Arke-F.exe 就能使用。要在其他電腦更新，可將 Arke-F-Updater.exe 一起放在旁邊。不要複製 data、portable、portable.txt 或個人設定。每台電腦使用自己 Windows 帳戶的 Arke 資料，已使用過官方 Arke 的電腦會沿用其設定，首次建立上方書籤時會複製該機的原有最愛。
+
+1. 在開發電腦關閉 Arke-F，包含通知區的背景程式。雙擊「Arke-F-Updater.exe」，按「檢查更新」。只會在按下後連線至 Koimsurai/Arke 查詢正式版本標籤。
+2. 出現新版時，按「開始更新」並確認。更新工具會下載官方原始碼，套用內建修改，編譯並測試。請保留約 25 GB 空間，使用可寫入的本機磁碟。遇到衝突、版本不符或測試失敗就停止。原始開發分支不會被切換或改寫。
+3. 成功後開啟同一資料夾的 Arke-F.exe。若要返回上一版，關閉主程式並按「還原舊版」。本機只留最近一份備份，位置在 %LOCALAPPDATA%\Arke-F-Updater\Arke-F.previous.exe。還原只換回程式，書籤及設定不變。
+4. 更新需要 Git for Windows 或 GitHub Desktop、對應版本的 Rust、Visual Studio C++ Build Tools 與 Windows SDK。其他電腦若沒有工具，從開發電腦直接複製更新後的 Arke-F.exe 即可。更新工具本身使用 Windows 的 .NET Framework。
+
+更新工具原始碼在 tools/arke-f-updater。Engine.cs 處理版本、下載、合併、編譯、測試、備份與還原，Window.cs 提供繁體中文介面。從專案根目錄執行 PowerShell 的 `.\tools\arke-f-updater\build.ps1` 可重新製作更新工具。內建修改取自 06c1ea9 到 c8a00a20 的差異。將來若再修改最愛列，需要重新選定基底及客製提交、核對修改檔雜湊並重新編譯工具。舊工具無法自動取得未收錄的客製修改。
 
 ## 使用方式
 
@@ -52,7 +65,15 @@ New-Item -ItemType Directory -Force Release
 Copy-Item target\release-fast\arke.exe Release\Arke-F.exe
 ```
 
-## 這次的驗收紀錄
+## 0.14.2 更新驗收
+
+本次交付的 Release 主程式採用官方 v0.14.2（a272bf9b）及最愛列修改。開發分支的合併提交 d6de3f14 與測試副本的檔案樹相同。更新工具及操作說明另行提交。
+
+- 透過工具查詢官方版本、下載並合併。合併後的檔案樹與獨立編譯副本一致。分段執行更新工具的編譯、測試、替換和還原，66 項相關測試通過。沒有跑完整專案測試。
+- 測試副本從 0.14.1 更新到 0.14.2，還原後再次更新，確認書籤檔未變。實際啟動測試副本，確認最愛列在網址列上方。另測試錯誤版本、執行檔被鎖定及同版不重複更新。
+- 更新正式執行檔後比對主程式及備份內容，確認工具畫面顯示目前及官方版本皆為 0.14.2，並提供還原 0.14.1。清除本次測試及編譯目錄。
+
+## 0.14.1 的驗收紀錄
 
 - Windows x64、Rust 1.100.0，使用專案的 release-fast 最佳化編譯。交換位置後，畫面測試會檢查最愛列、網址列、檔案清單的上下順序。下面的實機操作紀錄來自交換位置前的版本。
 - 65 項相關自動測試通過，含舊最愛、快速存取、拖曳與改名、下拉選單、實體檔案保留、分類排序與防循環、HTML 往返、設定頁、備份復原和更新來源停用。未跑整個專案的其他測試。
