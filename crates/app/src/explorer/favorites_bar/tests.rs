@@ -1,5 +1,15 @@
 use super::*;
 #[test]
+fn bookmark_display_settings_round_trip() {
+    let mut s = crate::settings::Settings::default();
+    assert_eq!((s.bookmark_rows, s.bookmark_font), (2, 14));
+    s.bookmark_rows = 3;
+    s.bookmark_font = 16;
+    let saved = serde_json::to_vec(&s).unwrap();
+    let read: crate::settings::Settings = serde_json::from_slice(&saved).unwrap();
+    assert_eq!((read.bookmark_rows, read.bookmark_font), (3, 16));
+}
+#[test]
 fn clover_toolbar_promotes_only_its_direct_children() {
     let s = r#"<DL><p><DT><H3 ADD_DATE="123">書籤列</H3><DL><p>
     <DT><A HREF="file:///D:/">D:\</A>

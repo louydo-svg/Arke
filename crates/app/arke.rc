@@ -15,11 +15,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Arke contributors"
-      VALUE "FileDescription", "Arke"
+      VALUE "FileDescription", "Arke-F"
       VALUE "FileVersion", "@VERSION@"
       VALUE "InternalName", "arke"
-      VALUE "OriginalFilename", "arke.exe"
-      VALUE "ProductName", "Arke"
+      VALUE "OriginalFilename", "Arke-F.exe"
+      VALUE "ProductName", "Arke-F"
       VALUE "ProductVersion", "@VERSION@"
     END
   END

@@ -984,6 +984,8 @@ pub(crate) struct Settings {
     /// Pinned folders on the tiles (at most [`FAVORITES_MAX`]). `None` means the defaults
     /// (Desktop, Downloads, Documents, Pictures, Music, Videos).
     pub(crate) favorites: Option<Vec<PathBuf>>,
+    pub(crate) bookmark_rows: u8,
+    pub(crate) bookmark_font: u8,
     /// Folders pinned to Quick Access in File Explorer as of the last sync into the favorites
     /// (#45). `None` until the first sync. Kept so a folder removed from the favorites here is not
     /// added back while it stays pinned in Windows.
@@ -1373,6 +1375,8 @@ impl Default for Settings {
             version: SETTINGS_VERSION,
             pinned: Vec::new(),
             favorites: None,
+            bookmark_rows: 2,
+            bookmark_font: 14,
             quick_access_seen: None,
             recycle_pinned: true,
             tab_layout: TabLayout::default(),

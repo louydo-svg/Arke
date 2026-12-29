@@ -80,6 +80,13 @@ impl Explorer {
     ) -> Vec<AnyElement> {
         let mut rows = vec![];
         let rev = cx.global::<Book>().revision;
+        let font = if horizontal {
+            SettingsStore::try_global(cx).map_or(theme::fs_14(), |store| {
+                theme::scaled_px(store.read(cx).settings.bookmark_font.clamp(12, 16) as f32)
+            })
+        } else {
+            theme::fs_14()
+        };
         for (i, item) in items.iter().enumerate() {
             let mut key = parent.clone();
             key.push(i);
@@ -99,7 +106,7 @@ impl Explorer {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::wash()))
                 .text_color(theme::text())
-                .text_size(theme::fs_14())
+                .text_size(font)
                 .child(icons::visual(item, cx))
                 .child(div().min_w_0().truncate().child(item.name.clone()))
                 .when(group, |d| {
@@ -149,22 +156,26 @@ impl Explorer {
                     |d| d.h(px(6.)).w_full(),
                 )
                 .drag_over::<Moving>(|s, _, _, _| s.bg(theme::signal()));
-            rows.push(Self::drop_here(gap, parent.clone(), i, cx).into_any_element());
-            rows.push(
-                if group {
-                    Self::drop_here(row, key, usize::MAX, cx)
-                } else {
-                    Self::drop_here(row, parent.clone(), i, cx)
-                }
-                .into_any_element(),
-            );
+            let gap = Self::drop_here(gap, parent.clone(), i, cx);
+            let row = if group {
+                Self::drop_here(row, key, usize::MAX, cx)
+            } else {
+                Self::drop_here(row, parent.clone(), i, cx)
+            };
+            // Keep the insertion target with its bookmark across line breaks.
+            if horizontal {
+                rows.push(div().flex().flex_none().items_center().h(theme::scaled_px(34.))
+                    .max_w_full().child(gap).child(row).into_any_element());
+            } else {
+                rows.push(gap.into_any_element());
+                rows.push(row.into_any_element());
+            }
         }
-        let end = div().id("bookmark-end").flex_none().when_else(
-            horizontal,
-            |d| d.w(px(22.)).h(px(25.)),
-            |d| d.h(px(10.)).w_full(),
-        );
-        rows.push(Self::drop_here(end, parent, usize::MAX, cx).into_any_element());
+        // Empty strip space already appends. An extra end marker can wrap to a blank line.
+        if !horizontal {
+            let end = div().id("bookmark-end").flex_none().h(px(10.)).w_full();
+            rows.push(Self::drop_here(end, parent, usize::MAX, cx).into_any_element());
+        }
         rows
     }
     pub(in crate::explorer) fn bookmarks_bar(
@@ -174,12 +185,16 @@ impl Explorer {
     ) -> AnyElement {
         self.init_book(cx);
         icons::request(self, self.bookmarks.popup.as_ref(), cx);
+        let limit = SettingsStore::try_global(cx).map_or(2, |store| {
+            store.read(cx).settings.bookmark_rows.clamp(1, 4)
+        });
         let bar = div()
             .id("bookmarks")
             .flex()
             .items_center()
             .flex_none()
-            .h(px(35.))
+            .min_h(theme::scaled_px(34.) + px(1.))
+            .debug_selector(|| "bookmarks".into())
             .px_2()
             .border_b_1()
             .border_color(theme::line())
@@ -226,11 +241,14 @@ impl Explorer {
         .child(Self::drop_here(
             div()
                 .id("bookmark-strip")
-                .h_full()
+                .max_h(theme::scaled_px(34. * limit as f32))
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .overflow_x_scroll()
+                .flex_wrap()
+                .content_start()
+                .overflow_hidden()
+                .overflow_y_scroll()
                 .items_center()
                 .children(rows),
             vec![],

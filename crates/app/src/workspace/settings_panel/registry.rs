@@ -536,6 +536,24 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["HTML","Clover","書籤","最愛列","匯入","匯出"]),
     Row::new(
+        (P::General, G::GeneralTop, 30),
+        "bookmark-rows",
+        "sidebar.favorites",
+        general::bookmark_rows,
+    )
+    .sub()
+    .words(&["最愛列", "書籤", "列數", "多列"])
+    .holds(plain!(bookmark_rows, |s| format!("{} 列", s.bookmark_rows).into())),
+    Row::new(
+        (P::General, G::GeneralTop, 40),
+        "bookmark-font",
+        "sidebar.favorites",
+        general::bookmark_font,
+    )
+    .sub()
+    .words(&["最愛列", "書籤", "字級", "文字大小"])
+    .holds(plain!(bookmark_font, |s| s.bookmark_font.to_string().into())),
+    Row::new(
         (P::General, G::Startup, 10),
         "autostart",
         startup::AUTOSTART_TITLE,

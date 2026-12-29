@@ -100,7 +100,7 @@ macro_rules! settings {
 
 settings! {
     plain:
-        pinned favorites quick_access_seen recycle_pinned one_tab_per_folder
+        pinned favorites bookmark_rows bookmark_font quick_access_seen recycle_pinned one_tab_per_folder
         double_click_closes_tab preview_pane
         external_preview external_preview_switch global_search search_skip_build_dirs
         search_history remember_folders remember_commands home_recent_files search_network

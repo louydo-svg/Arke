@@ -6,6 +6,36 @@ fn press(cx: &mut VisualTestContext, id: &str) {
 }
 
 #[gpui::test]
+fn bookmarks_ui_wrap_respects_limit(cx: &mut TestAppContext) {
+    let (ws, _, cx) = window_and_shell(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| {
+        s.settings.favorites = Some(vec![p("long-bookmark-name")]);
+        s.settings.pinned.clear();
+        s.mark_loaded(cx);
+    }));
+    refresh(cx);
+    let height = bounds(cx, "bookmarks").size.height;
+    let width = bounds(cx, "bookmark-bar-0").size.width;
+    let items = (0..45).map(|i| (p(&format!("extra-long-bookmark-number-{i}")), false)).collect::<Vec<_>>();
+    view.update(cx, |v, cx| v.bookmark_targets(&items, cx));
+    refresh(cx);
+    let two = bounds(cx, "bookmarks").size.height;
+    assert!(two > height && two <= height * 2.0);
+    assert!(bounds(cx, "bookmarks").bottom() <= bounds(cx, "path-bar").top());
+    change(cx, |st| {
+        st.bookmark_rows = 1;
+        st.bookmark_font = 12;
+    });
+    refresh(cx);
+    assert_eq!(bounds(cx, "bookmarks").size.height, height);
+    assert!(bounds(cx, "bookmark-bar-0").size.width < width);
+    change(cx, |st| st.bookmark_rows = 4);
+    refresh(cx);
+    assert!(bounds(cx, "bookmarks").size.height > two);
+}
+
+#[gpui::test]
 fn bookmarks_ui_old_pins_and_drag_from_list(cx: &mut TestAppContext) {
     let (ws, shell, cx) = window_and_shell(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
