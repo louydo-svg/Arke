@@ -122,7 +122,7 @@ pub(super) fn visual(item: &Entry, cx: &App) -> AnyElement {
         return folder();
     };
     if path.parent().is_none() {
-        return assets::drive_icon(Icon::Drive, size, theme::text(), path);
+        return assets::place_visual(path, Icon::Drive, size, theme::text());
     }
     if let Some(Some(image)) = cx.try_global::<Cache>().and_then(|c| c.0.get(path)) {
         let Visual::File(image) = image else {

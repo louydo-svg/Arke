@@ -242,6 +242,7 @@ impl Explorer {
     }
     fn pick_bookmark(&mut self, key: Key, import: bool, window: &Window, cx: &mut Context<Self>) {
         let request = crate::shell::PickRequest {
+            folders: false,
             title: if import {
                 "匯入我的最愛"
             } else {

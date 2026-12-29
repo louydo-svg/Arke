@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -11,7 +13,7 @@ class Window : Form {
     readonly Button check, start, restore;
     readonly ProgressBar bar;
     readonly TextBox log;
-    Version latest;
+    Engine.Package package;
     bool busy;
     static readonly Color Ink = Color.FromArgb(37,47,63);
     static readonly Color Accent = Color.FromArgb(181,65,23);
@@ -28,59 +30,85 @@ class Window : Form {
         b.FlatAppearance.BorderSize=0;
         return b;
     }
-    Window() {
+    Window(string file) {
         engine=Engine.ForDesktop(Report);
         Font=new Font("Microsoft JhengHei UI",10);
         AutoScaleDimensions=new SizeF(96,96);
         AutoScaleMode=AutoScaleMode.Dpi;
         ClientSize=new Size(540,394);
-        Text="Arke-F 更新工具";
+        Text="Arke-F 本機更新工具";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor=Color.White; ForeColor=Ink;
         StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
-        Line("Arke-F   更新工具",26,18,480,17).ForeColor=Accent;
+        Line("Arke-F   本機更新",26,18,480,17).ForeColor=Accent;
         local=Line("",26,65,230,12);
-        remote=Line("官方版本　尚未檢查",278,65,235,12);
-        Add(new Label {Text="只更新同一資料夾的 Arke-F.exe。書籤和設定留在本機。\r\n更新需要 Git、Rust 及 C++ 編譯工具，日常使用不需要。"},28,113,495,48);
-        status=Line("",26,162,487,10);
+        remote=Line("",278,65,235,12);
+        Add(new Label {Text="將已下載的 Arke-F 主程式或 ZIP 拖到這裡，亦可按「選擇新版」。\r\n只更新同一資料夾的 Arke-F.exe，保留本機書籤與設定。"},28,113,495,48);
+        status=Line("請選擇來源可信的 Arke-F 更新檔。",26,162,487,10);
         bar=Add(new ProgressBar(),28,204,484,6);
-        log=Add(new TextBox {ReadOnly=true, Multiline=true, ScrollBars=ScrollBars.Vertical,
-            BorderStyle=BorderStyle.None,BackColor=Color.FromArgb(245,246,248),ForeColor=Ink},28,225,484,86);
-        check=ActionButton("檢查更新",28,Ink,Color.White);
+        log=Add(new TextBox {ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,
+            BorderStyle=BorderStyle.None,BackColor=Color.FromArgb(245,246,248),ForeColor=Ink,TabStop=false},28,225,484,86);
+        check=ActionButton("選擇新版",28,Ink,Color.White);
         start=ActionButton("開始更新",197,Accent,Color.White);
         restore=ActionButton("還原舊版",367,Color.FromArgb(232,236,240),Ink);
         check.Click+=delegate {
-            latest=null;
-            Work("正在查詢官方正式版",delegate { latest=engine.Latest(); },
-                delegate { return latest > engine.Current ? "有可用的新版，請關閉 Arke-F 後按「開始更新」。" : "目前已是最新版本。"; });
+            using (var picker=new OpenFileDialog {Title="選擇下載好的 Arke-F", Filter="Arke-F 主程式或壓縮檔|*.exe;*.zip",RestoreDirectory=true}) {
+                if(picker.ShowDialog(this)==DialogResult.OK) Inspect(picker.FileName);
+            }
+        };
+        AllowDrop=true;
+        DragEnter+=delegate(object s,DragEventArgs e) {
+            if(!busy && e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect=DragDropEffects.Copy;
+        };
+        DragDrop+=delegate(object s,DragEventArgs e) {
+            var files=e.Data.GetData(DataFormats.FileDrop) as string[];
+            if(!busy && files!=null && files.Length==1) Inspect(files[0]);
         };
         start.Click+=delegate {
-            if (MessageBox.Show(this,"將下載官方 "+latest+" 原始碼，套用最愛列並重新編譯。\r\n請預留約 25 GB 空間，過程可能需要數十分鐘。繼續嗎？",
-                Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Information)==DialogResult.OK)
-                Work("準備更新",delegate {engine.Update(latest);},delegate {
-                    return engine.CleanupWarning==null?"更新完成，可以重新開啟 Arke-F。":"更新完成，部分暫存檔案未清除，請見下方。";
-                });
+            var selected=package;
+            if(selected==null || busy) return;
+            Work("準備更新",delegate {engine.Install(selected);},
+                delegate {package=null;return "更新完成，可以重新開啟 Arke-F。";});
         };
         restore.Click+=delegate {
             if (MessageBox.Show(this,"要將主程式還原為 "+engine.Backup+" 嗎？書籤和設定會保留。",Text,
                 MessageBoxButtons.OKCancel,MessageBoxIcon.Question)==DialogResult.OK)
-                Work("正在還原",engine.Restore,delegate { return "已還原舊版。"; });
+                Work("正在還原",engine.Restore,delegate {package=null;return "已還原舊版。";});
         };
         FormClosing+=delegate(object sender,FormClosingEventArgs e) {
             if (busy && e.CloseReason==CloseReason.UserClosing) {
                 e.Cancel=true; MessageBox.Show(this,"請等目前的工作結束再關閉。");
             }
         };
-        status.Text="按「檢查更新」查詢正式版。";
         RefreshState();
+        Shown+=delegate {
+            if(engine.Current==null) return;
+            if(file!=null) {Inspect(file);return;}
+            try {
+                var found=Directory.EnumerateFiles(AppDomain.CurrentDomain.BaseDirectory,"Arke-F-*")
+                    .Where(f=>f.EndsWith(".zip",StringComparison.OrdinalIgnoreCase) ||
+                        (f.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) && Char.IsDigit(Path.GetFileName(f)[7])))
+                    .Take(2).ToArray();
+                if(found.Length==1) Inspect(found[0]);
+            } catch(IOException e){log.Text=e.Message;}
+              catch(UnauthorizedAccessException e){log.Text=e.Message;}
+        };
+    }
+    void Inspect(string path) {
+        if(busy) return;
+        package=null;
+        Work("檢查更新檔",delegate {package=engine.Inspect(path);},delegate {
+            log.Text=package.Path+"\r\nSHA-256  "+package.Digest;
+            return "確認檔案來源後，請關閉 Arke-F，再按「開始更新」。";
+        });
     }
     void RefreshState() {
         var v=engine.Current;
         local.Text="目前版本　"+(v==null?"未找到":v.ToString());
-        remote.Text="官方版本　"+(latest==null?"尚未檢查":latest.ToString());
+        remote.Text="新版檔案　"+(package==null?"尚未選擇":package.Version.ToString());
         check.Enabled=!busy && v!=null;
-        start.Enabled=check.Enabled && latest!=null && latest>v;
+        start.Enabled=check.Enabled && package!=null && package.Version>v;
         start.BackColor=start.Enabled?Accent:Color.FromArgb(232,236,240);
         var old=engine.Backup;
         restore.Enabled=check.Enabled && old!=null && old<v;
@@ -89,10 +117,7 @@ class Window : Form {
         bar.Style=busy?ProgressBarStyle.Marquee:ProgressBarStyle.Blocks;
     }
     void Report(string message) {
-        BeginInvoke(new Action(delegate {
-            if (!message.StartsWith("正在編譯　")) status.Text=message;
-            log.AppendText(message+"\r\n");
-        }));
+        BeginInvoke(new Action(delegate { if(busy) log.AppendText(message+"\r\n"); }));
     }
     async void Work(string title,Action action,Func<string> result) {
         if(busy) return;
@@ -105,13 +130,13 @@ class Window : Form {
             log.AppendText(ex.Message+"\r\n");
         } finally {busy=false; RefreshState();}
     }
-    [STAThread] static void Main() {
+    [STAThread] static void Main(string[] args) {
         bool first;
         using (var guard=new Mutex(true,@"Local\Arke-F-Updater-1",out first)) {
             if(!first) {MessageBox.Show("更新工具已經開啟。"); return;}
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new Window());
+            Application.Run(new Window(args.Length==1?args[0]:null));
         }
     }
 }
