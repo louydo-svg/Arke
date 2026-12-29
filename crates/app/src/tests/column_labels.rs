@@ -1,20 +1,18 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the details columns' labels in Settings › Browsing (#2229): they show the order
 //! the details header has, a click still shows or hides a column, and a label is moved by dragging
 //! it or with the keyboard, the header following at once.
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px, size};
 
+use super::kit::refresh as redraw;
 use super::tests_columns::{header_names, header_read};
 use super::*;
 use crate::prefs::Col;
 use crate::settings::SettingsStore;
-
-fn redraw(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
 
 /// A window on `C:\s` whose columns are app-wide (folder views off, so a header's drag saves the
 /// order every folder has), tall enough for all of Settings › Browsing, with a screen reader
@@ -210,7 +208,7 @@ fn a_label_moves_with_the_keyboard(cx: &mut TestAppContext) {
     let order = saved_order(cx);
     assert_eq!(
         order[count - 2..],
-        [Col::Size, Col::Length],
+        [Col::Size, Col::Bitrate],
         "one place left"
     );
     assert_eq!(label_order(cx), order);

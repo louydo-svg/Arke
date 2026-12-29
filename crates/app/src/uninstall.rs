@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Removing Arke from this PC: Settings > About > "Remove Arke from this PC", or
 //! `arke --uninstall [--keep-settings] [--quiet] [--dry-run]` for package managers and scripts.
 //!
@@ -33,8 +37,6 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use rust_i18n::t;
 
 use crate::update::PackageManager;
 

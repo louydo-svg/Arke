@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Log file and crash records at `%LOCALAPPDATA%\Arke\arke.log`.
 //!
 //! Release builds have no console, so logs go to a file written by a background
@@ -309,6 +313,10 @@ pub(crate) fn init() {
             let _ = QUEUE.set(tx.clone());
             builder.target(env_logger::Target::Pipe(Box::new(Lines(tx))));
         }
+    }
+    // In a browser the console already has the log.
+    if cfg!(target_family = "wasm") {
+        return;
     }
     builder.init();
     log::info!(

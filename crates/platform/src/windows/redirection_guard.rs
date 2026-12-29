@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Windows' RedirectionGuard, inherited from Inno Setup (#406).
 //!
 //! Inno Setup 6.7.0 and later turn this mitigation on for Setup. 6.7.0 to 6.7.3 pass it on to the
@@ -270,6 +274,13 @@ fn shell_available() -> bool {
 pub(crate) fn relaunch() -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    // The shell would ask what to open an arke.exe.kept with (`installer/arke.iss`, #3043).
+    if !exe
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err("this program has no .exe name now".into());
+    }
     let file: Vec<u16> = exe.as_os_str().encode_wide().collect();
     let dir: Vec<u16> = std::env::current_dir().map_or_else(
         |_| Vec::new(),

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Pinned Windows commands without waiting for the whole Windows menu (#129, #278).
 //!
 //! The Windows menu takes as long as all its extensions together (`platform/src/windows/menu_parts.rs`): 0.25 to
@@ -36,7 +40,7 @@ use std::time::Duration;
 
 use gpui::Context;
 
-use super::windows_menu::{find_pinned, partly_read_may_have, pin_key};
+use super::windows_menu::{find_pinned, partly_read_may_have, pin_key, tell_apart, typed_pin_key};
 use super::{ContextMenu, MenuEntry};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::settings::SettingsStore;
@@ -56,6 +60,17 @@ static ABSENT: parking_lot::Mutex<std::collections::BTreeSet<String>> =
 
 fn is_absent(owner: &str) -> bool {
     ABSENT.lock().contains(owner)
+}
+
+/// The pinned commands whose program the last check found gone from this PC.
+pub(super) fn absent_pins(settings: &crate::settings::Settings) -> Vec<String> {
+    (settings.menu_pinned.iter())
+        .filter(|key| {
+            let owner = settings.menu_pin_owners.get(*key);
+            owner.is_some_and(|owner| is_absent(owner))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Forgets what the checks found, for a test that shares its process with others.
@@ -216,11 +231,12 @@ pub(crate) enum ShellMenuEvent {
         menu: u64,
         apps: Vec<crate::shell::TypeApp>,
     },
-    /// The programs' own icons of the apps added in Settings, for the rows of the context menu
-    /// `menu` (its serial; `explorer/menu/open_with.rs`).
+    /// The programs' own icons of the apps added in Settings and of the user's commands, for the
+    /// rows of the context menu `menu` (its serial; `explorer/menu/open_with.rs`), by the row's
+    /// command.
     AddedAppIcons {
         menu: u64,
-        icons: Vec<(std::path::PathBuf, arke_core::thumbs::Thumbnail)>,
+        icons: Vec<(super::MenuCommand, arke_core::thumbs::Thumbnail)>,
     },
     /// One drag-and-drop handler's menu for a drop menu (`explorer/menu/drop_parts.rs`), the
     /// handler `order`th in its folder's list.
@@ -436,10 +452,11 @@ impl Explorer {
             self.services.shell.release_shell_menu(part.session);
             return;
         };
-        let entries: Vec<MenuEntry> = named_as_pinned(part.entries, owner, &expected)
+        let mut entries: Vec<MenuEntry> = named_as_pinned(part.entries, owner, &expected)
             .into_iter()
             .map(|e| MenuEntry::from_shell_in(e, &[], Some(part.session)))
             .collect();
+        tell_apart(&mut entries, &settings.menu_pinned, &menu.pin_verbs);
         menu.apart.retain(|key| !expected.contains(key));
         // Rows drawn ahead that this source turned out not to have (hidden for these items).
         // Only what was read in full says so: a submenu cut short or left to fill may still have
@@ -517,7 +534,11 @@ impl Explorer {
         menu.packaged.push((clsid, entries));
         if menu.whole_request == Some(request) {
             menu.add_packaged();
+            // It may have a pinned command nothing else brought (#3054).
+            sync_pins(menu, cx);
+            self.run_pending_pin(cx);
             self.run_picked(cx);
+            self.fill_lazy_for_pins(cx);
             cx.notify();
         }
     }
@@ -713,6 +734,12 @@ fn named_as_pinned(
 /// come any more is greyed in its place, what is open below it closed, and isn't expected in the
 /// next menu.
 pub(super) fn sync_pins(menu: &mut ContextMenu, cx: &mut gpui::App) {
+    let pinned = SettingsStore::global(cx)
+        .read(cx)
+        .settings
+        .menu_pinned
+        .clone();
+    menu.tell_apart(&pinned);
     let missing: Vec<String> = menu
         .coming
         .iter()
@@ -721,11 +748,6 @@ pub(super) fn sync_pins(menu: &mut ContextMenu, cx: &mut gpui::App) {
         .collect();
     let gone = menu.drop_coming(&missing);
     note_pins(menu, gone, false, cx);
-    let pinned = SettingsStore::global(cx)
-        .read(cx)
-        .settings
-        .menu_pinned
-        .clone();
     menu.sync_pinned(&pinned);
     menu.close_gone();
 }
@@ -1050,7 +1072,10 @@ fn pin_keys(entries: &[ShellMenuEntry], parent: &[&str], out: &mut Vec<String>) 
             ShellMenuEntry::Item { label, .. } => {
                 let mut path = parent.to_vec();
                 path.push(label);
-                out.push(pin_key(&path));
+                let key = pin_key(&path);
+                // Either may be the pinned one (`tell_apart`).
+                out.extend(typed_pin_key(&key, label));
+                out.push(key);
             }
             ShellMenuEntry::Submenu {
                 label, children, ..

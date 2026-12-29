@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Auto-update: look on GitHub Releases (`build_info::RELEASES_REPO`) for a newer version, download
 //! the single exe, swap it in and restart.
 //!
@@ -20,7 +24,6 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
-use rust_i18n::t;
 use sha2::{Digest, Sha256};
 
 use crate::build_info::{self, Channel};
@@ -1314,12 +1317,20 @@ pub(crate) enum UpdateState {
     Downloading(Release, u64, u64),
     /// Downloaded and swapped; "Restart" switches to the new version
     Ready(Release, PathBuf),
-    /// The downloaded installer stopped before installing (the Windows approval prompt was
-    /// declined or timed out). It is kept: "Try again" runs it again.
-    Canceled(Release, PathBuf),
+    /// The downloaded installer didn't install it; why. It is kept: "Try again" runs it again.
+    Canceled(Release, PathBuf, Stopped),
     /// What went wrong, as shown to the user (the typed error is turned into text here, where
     /// it reaches the UI).
     Failed(String),
+}
+
+/// Why an installer didn't install.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    /// Windows asked for approval and it was declined, or the question timed out.
+    Declined,
+    /// It ended by itself before it was done; its log says why.
+    Midway,
 }
 
 impl Global for UpdateState {}
@@ -1359,13 +1370,10 @@ pub(crate) fn start_check(channel: Channel, cx: &mut App) {
         return;
     }
     UpdateState::set(cx, UpdateState::Checking);
-    let (tx, rx) = flume::bounded(1);
     let host = crate::update_quiet::host(cx);
-    crate::explorer::spawn_thread("update-check", move || {
-        let _ = tx.send(host.check(channel));
-    });
+    let asked = crate::ask::on_thread("update-check", move || host.check(channel));
     cx.spawn(async move |cx| {
-        let Ok(result) = rx.recv_async().await else {
+        let Some(result) = asked.await else {
             return;
         };
         cx.update(|cx| checked(channel, result, cx));
@@ -1430,6 +1438,9 @@ pub(crate) fn start_download(release: Release, cx: &mut App) {
             }
         })
         .and_then(|path| install(&path));
+        // Whether an installer needs "Update as administrator" (`needs_admin`), found out here
+        // rather than when the card is drawn.
+        crate::update_quiet::probe_install_folder();
         let _ = tx.send(Err(result));
     });
     cx.spawn(async move |cx| {
@@ -1460,6 +1471,10 @@ pub(crate) fn start_download(release: Release, cx: &mut App) {
 /// An installer is handled by [`run_setup`], a background download by `update_quiet.rs`. Waits
 /// for the running file operations.
 pub(crate) fn restart(exe: &Path, cx: &mut App) {
+    if needs_admin(exe, cx) {
+        update_as_admin(exe, cx);
+        return;
+    }
     if crate::update_quiet::owns(exe, cx) {
         crate::update_quiet::restart_now(cx);
         return;
@@ -1506,6 +1521,92 @@ pub(crate) fn release_setup() {
     SETUP_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Whether the downloaded `file` is an installer that can't go in without administrator approval:
+/// Arke's folder can't be written as this user (#2165, a per-user install put under a Program
+/// Files folder, or an install for all users). It goes in only by "Update as administrator"
+/// ([`update_as_admin`]), never by itself or as Arke quits. The folder was looked at on a
+/// background thread when the download finished or was found at startup.
+pub(crate) fn needs_admin(file: &Path, cx: &App) -> bool {
+    is_setup(file) && !crate::update_quiet::host(cx).installs_silently()
+}
+
+/// Set while the installer started by [`update_as_admin`] runs: the `--quit` it sends doesn't close
+/// Arke, which starts the new version itself once the installer ends
+/// ([`crate::resident_service`]).
+#[derive(Default)]
+struct AdminSetup {
+    running: bool,
+}
+
+impl gpui::Global for AdminSetup {}
+
+/// Whether the installer started by "Update as administrator" is running.
+pub(crate) fn admin_setup_running(cx: &App) -> bool {
+    cx.try_global::<AdminSetup>().is_some_and(|a| a.running)
+}
+
+/// "Update as administrator" (#2165): runs the installer `file` with administrator approval, once
+/// the running file operations are done. Only when the user presses it. Installed, the new version
+/// starts as this user and this one quits; refused or failed, this version stays and the card
+/// says the update wasn't installed, with "Try again".
+pub(crate) fn update_as_admin(file: &Path, cx: &mut App) {
+    let file = file.to_path_buf();
+    crate::update_quiet::restart_when_done(move |cx| run_as_admin(&file, cx), cx);
+}
+
+fn run_as_admin(file: &Path, cx: &mut App) {
+    if !claim_setup() {
+        return;
+    }
+    let release = match UpdateState::get(cx) {
+        UpdateState::Ready(release, _) | UpdateState::Canceled(release, ..) => Some(release),
+        _ => None,
+    };
+    log::info!("update: updating as administrator, as the user asked");
+    cx.default_global::<AdminSetup>().running = true;
+    let host = crate::update_quiet::host(cx);
+    let work = cx.background_executor().spawn({
+        let file = file.to_path_buf();
+        async move { host.apply_as_admin(&file) }
+    });
+    let file = file.to_path_buf();
+    cx.spawn(async move |cx| {
+        let done = work.await;
+        cx.update(|cx| {
+            release_setup();
+            cx.default_global::<AdminSetup>().running = false;
+            let not_installed = |why: String, stopped| {
+                log::warn!("update: not installed as administrator ({why}); this version stays");
+                match release {
+                    Some(release) => UpdateState::Canceled(release, file, stopped),
+                    None => UpdateState::Failed(why),
+                }
+            };
+            match done {
+                crate::update_quiet::AsAdmin::Quit => {
+                    log::info!("update: installed as administrator, the new version starts");
+                    crate::update_quiet::quit(crate::update_quiet::QuitReason::Update, cx);
+                }
+                crate::update_quiet::AsAdmin::Declined => {
+                    let why = t!("update.declined").into_owned();
+                    UpdateState::set(cx, not_installed(why, Stopped::Declined));
+                }
+                crate::update_quiet::AsAdmin::NotInstalled(why) => {
+                    UpdateState::set(cx, not_installed(why, Stopped::Midway));
+                }
+                crate::update_quiet::AsAdmin::NotStarted(why) => {
+                    log::warn!(
+                        "update: installed as administrator, but the new version didn't start: \
+                         {why}"
+                    );
+                    UpdateState::set(cx, UpdateState::Failed(why));
+                }
+            }
+        });
+    })
+    .detach();
+}
+
 /// Run the installer without its wizard. Arke stays open: the installer closes it once it starts
 /// installing (`arke --quit`, then Windows) and starts the new version when done. Windows first
 /// asks for approval when Arke is installed for all users; if that's declined the installer exits
@@ -1520,16 +1621,14 @@ fn run_setup(exe: &Path, cx: &mut App) {
     let per_user = crate::update_quiet::RealHost.installs_silently();
     let exe = exe.to_path_buf();
     // Checking reads the whole installer: not on the UI thread.
-    let (tx, rx) = flume::bounded(1);
-    crate::explorer::spawn_thread("update-setup-start", move || {
-        let started = check_download(&exe).and_then(|checked| {
+    let starting = crate::ask::on_thread("update-setup-start", move || {
+        check_download(&exe).and_then(|checked| {
             let child = setup_command(&exe, per_user).arg(SETUP_LAUNCH).spawn()?;
             Ok((child, checked))
-        });
-        let _ = tx.send(started);
+        })
     });
     cx.spawn(async move |cx| {
-        let Ok(started) = rx.recv_async().await else {
+        let Some(started) = starting.await else {
             return;
         };
         cx.update(|cx| match started {
@@ -1567,20 +1666,32 @@ pub(crate) fn setup_flags(per_user: bool) -> Vec<&'static str> {
 /// didn't go in (#2165): the installer goes by the install it finds, which may be in a folder
 /// this user can't write to without approval.
 pub(crate) fn setup_command(setup: &Path, per_user: bool) -> std::process::Command {
+    let mut command = std::process::Command::new(setup);
+    command.args(setup_args(setup, per_user, false));
+    command
+}
+
+/// [`setup_flags`] for running `setup`, said in the log with the copy it updates, as this user or
+/// as administrator (`elevated`, "Update as administrator"). Every way of running the installer
+/// for an update goes through here, so a report shows how it ran.
+pub(crate) fn setup_args(setup: &Path, per_user: bool, elevated: bool) -> Vec<&'static str> {
     let flags = setup_flags(per_user);
     let exe =
         std::env::current_exe().map_or_else(|_| "?".to_owned(), |exe| exe.display().to_string());
     log::info!(
-        "update: running {} {} for the copy at {exe} (installed by the installer: {}, its folder \
-         writable without approval: {per_user}); a failure is kept in {}",
+        "update: running {} {} {} for the copy at {exe} (installed by the installer: {}, its \
+         folder writable without approval: {per_user}); a failure is kept in {}",
         setup.display(),
         flags.join(" "),
+        if elevated {
+            "as administrator"
+        } else {
+            "as this user"
+        },
         installed_by_setup(),
         setup_failed_log().map_or_else(|| "?".to_owned(), |log| log.display().to_string()),
     );
-    let mut command = std::process::Command::new(setup);
-    command.args(flags);
-    command
+    flags
 }
 
 /// Where the installer keeps its log when it fails (`installer/arke.iss`, `AfterFailure`):
@@ -1593,6 +1704,10 @@ pub(crate) fn setup_failed_log() -> Option<PathBuf> {
 pub(crate) const SETUP_LAUNCH: &str = "/LAUNCH";
 /// With [`SETUP_LAUNCH`]: in the background instead, no window (`--background`).
 pub(crate) const SETUP_BACKGROUND: &str = "/BACKGROUND";
+
+/// The exit code of an installer that asked for approval and didn't get it (Windows'
+/// `ERROR_CANCELLED`).
+const APPROVAL_DECLINED: i32 = 1223;
 
 /// An installer's exit code once it ends, from a background thread.
 pub(crate) type SetupExit = flume::Receiver<std::io::Result<Option<i32>>>;
@@ -1640,11 +1755,17 @@ pub(crate) fn watch_installer(rx: SetupExit, cx: &mut App) {
                         setup_failed_log()
                             .map_or_else(|| "?".to_owned(), |log| log.display().to_string())
                     );
+                    let stopped = if code == Some(APPROVAL_DECLINED) {
+                        Stopped::Declined
+                    } else {
+                        Stopped::Midway
+                    };
                     // Keep the downloaded installer, the notice and the badge, so the user sees
                     // why nothing happened and can try again.
                     let state = match UpdateState::get(cx) {
-                        UpdateState::Ready(release, exe) | UpdateState::Canceled(release, exe) => {
-                            UpdateState::Canceled(release, exe)
+                        UpdateState::Ready(release, exe)
+                        | UpdateState::Canceled(release, exe, _) => {
+                            UpdateState::Canceled(release, exe, stopped)
                         }
                         _ => UpdateState::Failed(t!("update.setup_canceled").into_owned()),
                     };
@@ -1806,13 +1927,12 @@ pub(crate) fn landed_while_resident(cx: &mut App) {
     let Some(exe) = crate::platform::sys::replaced_program() else {
         return;
     };
-    let (tx, rx) = flume::bounded(1);
-    crate::explorer::spawn_thread("update-replaced", move || {
+    let asked = crate::ask::on_thread("update-replaced", move || {
         let version = program_version(&exe);
-        let _ = tx.send((exe, version));
+        (exe, version)
     });
     cx.spawn(async move |cx| {
-        let Ok((exe, version)) = rx.recv_async().await else {
+        let Some((exe, version)) = asked.await else {
             return;
         };
         cx.update(|cx| {
@@ -2098,7 +2218,7 @@ mod tests {
         let held = [
             UpdateState::Downloading(release.clone(), 1, 2),
             UpdateState::Ready(release.clone(), PathBuf::new()),
-            UpdateState::Canceled(release, PathBuf::new()),
+            UpdateState::Canceled(release, PathBuf::new(), Stopped::Midway),
         ];
         for state in held {
             assert_eq!(on_channel_change(&state, true), OnChannelChange::Keep);

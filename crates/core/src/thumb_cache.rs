@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Compressed thumbnails, kept in memory and on disk so a folder seen before fills at once.
 //!
 //! - A decoded thumbnail (RGBA, about 150 KB at 192 px) is stored compressed: JPEG when opaque
@@ -408,6 +412,26 @@ fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<usize> {
 #[cfg(unix)]
 fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<usize> {
     std::os::unix::fs::FileExt::write_at(file, buf, offset)
+}
+
+/// In a browser a file has one position, so the threads take turns.
+#[cfg(target_family = "wasm")]
+static POSITION: Mutex<()> = Mutex::new(());
+
+#[cfg(target_family = "wasm")]
+fn read_at(mut file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    use std::io::{Read, Seek};
+    let _turn = POSITION.lock();
+    file.seek(io::SeekFrom::Start(offset))?;
+    file.read(buf)
+}
+
+#[cfg(target_family = "wasm")]
+fn write_at(mut file: &File, buf: &[u8], offset: u64) -> io::Result<usize> {
+    use std::io::{Seek, Write};
+    let _turn = POSITION.lock();
+    file.seek(io::SeekFrom::Start(offset))?;
+    file.write(buf)
 }
 
 /// Fills `buf` from `offset` on: several threads read one file at once, each at its own place.

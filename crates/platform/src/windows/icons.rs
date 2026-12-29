@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! System icons (for `.exe`, `.lnk`, `.ico` only), icons from icon files and program resources
 //! (folders' custom icons, the default apps' icons on Arke's type icons), and local-disk
 //! detection.
@@ -20,7 +24,7 @@ use windows::Win32::UI::Shell::{
     ISharedBitmap, IShellItem, IShellItemImageFactory, IThumbnailCache, LocalThumbnailCache,
     SHCreateItemFromParsingName, SHDefExtractIconW, SIIGBF, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY,
     SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY, WTS_E_EXTRACTIONPENDING, WTS_EXTRACT,
-    WTS_INCACHEONLY, WTSAT_ARGB,
+    WTS_EXTRACTDONOTCACHE, WTS_FLAGS, WTS_FORCEEXTRACTION, WTS_INCACHEONLY, WTSAT_ARGB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO};
 use windows::core::{Interface as _, Owned, PCWSTR};
@@ -225,7 +229,7 @@ fn is_file_explorer(app: &Path) -> bool {
 
 /// `"C:\app\app.exe",-101` as its file (unquoted) and index; a reference without an index is
 /// the file's first icon.
-fn split_icon_reference(reference: &str) -> (&str, i32) {
+pub(crate) fn split_icon_reference(reference: &str) -> (&str, i32) {
     let reference = reference.trim();
     let (file, index) = match reference.rsplit_once(',') {
         Some((file, index)) => match index.trim().parse::<i32>() {
@@ -241,29 +245,9 @@ fn split_icon_reference(reference: &str) -> (&str, i32) {
 /// by default; `None` for a type nothing is registered for (Windows would otherwise answer with
 /// its "Choose an app" dialog). Reads the registry; nothing is written.
 fn association_string(ext: &str, what: windows::Win32::UI::Shell::ASSOCSTR) -> Option<String> {
-    use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, AssocQueryStringW};
-    use windows::core::PWSTR;
-    let assoc = wide(format!(".{ext}"));
-    let mut buffer = [0u16; 1024];
-    let mut len = 1024u32;
-    // SAFETY: `assoc` is NUL-terminated; the buffer holds `len` characters.
-    let asked = unsafe {
-        AssocQueryStringW(
-            ASSOCF_INIT_IGNOREUNKNOWN,
-            what,
-            PCWSTR(assoc.as_ptr()),
-            PCWSTR::null(),
-            Some(PWSTR(buffer.as_mut_ptr())),
-            &raw mut len,
-        )
-    };
-    if asked.is_err() {
-        return None;
-    }
-    // `len` counts the terminating NUL.
-    let end = (len as usize).saturating_sub(1).min(buffer.len());
-    let text = String::from_utf16_lossy(&buffer[..end]);
-    (!text.trim().is_empty()).then_some(text)
+    use windows::Win32::UI::Shell::ASSOCF_INIT_IGNOREUNKNOWN;
+    super::assoc::associated(&format!(".{ext}"), ASSOCF_INIT_IGNOREUNKNOWN, what, None)
+        .filter(|text| !text.trim().is_empty())
 }
 
 /// Windows' thumbnail of a file (for videos: a frame), fitted within `size`. `None` if Windows
@@ -277,7 +261,7 @@ pub fn video_thumbnail(path: &Path, size: u32) -> Option<Thumbnail> {
 /// Windows gave (such as "no handler is registered for the type"), for the log.
 pub fn video_thumbnail_why(path: &Path, size: u32) -> Result<Thumbnail, String> {
     let mut error = None;
-    thumbnail_of(path, size, false, &mut error)?.ok_or_else(|| {
+    thumbnail_of(path, size, Reading::File, &mut error)?.ok_or_else(|| {
         error.map_or_else(
             || "the thumbnail's bitmap could not be read".to_owned(),
             |e| no_picture(&e),
@@ -292,7 +276,12 @@ pub fn video_thumbnail_why(path: &Path, size: u32) -> Result<Thumbnail, String> 
 /// (`WTS_E_EXTRACTIONPENDING`).
 pub fn cloud_thumbnail(path: &Path, size: u32, cached_only: bool) -> CloudThumb {
     let mut error = None;
-    match thumbnail_of(path, size, cached_only, &mut error) {
+    let reading = if cached_only {
+        Reading::Cache
+    } else {
+        Reading::Provider
+    };
+    match thumbnail_of(path, size, reading, &mut error) {
         Ok(picture) => CloudThumb {
             pending: error
                 .as_ref()
@@ -311,13 +300,25 @@ fn no_picture(error: &windows::core::Error) -> String {
     format!("the thumbnail provider gave no picture: {error}")
 }
 
-/// The thumbnail of `path`, or with `cached_only` only what the thumbnail cache holds, with the error of the last attempt in `last_error`: also beside a
-/// picture, when that is a cached one smaller than asked for and no larger one could be had. `Err`:
-/// Windows couldn't be asked.
+/// What may be read for a thumbnail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    /// Only what Windows' thumbnail cache holds.
+    Cache,
+    /// What the file's thumbnail provider reads, but nothing of the file here: that would
+    /// download an online-only one.
+    Provider,
+    /// The file too.
+    File,
+}
+
+/// The thumbnail of `path`, got by `reading` no more than that, with the error of the last attempt
+/// in `last_error`: also beside a picture, when that is a cached one smaller than asked for and no
+/// larger one could be had. `Err`: Windows couldn't be asked.
 fn thumbnail_of(
     path: &Path,
     size: u32,
-    cached_only: bool,
+    reading: Reading,
     last_error: &mut Option<windows::core::Error>,
 ) -> Result<Option<Thumbnail>, String> {
     let _com = Com::init().map_err(|e| format!("COM could not start: {e}"))?;
@@ -365,10 +366,61 @@ fn thumbnail_of(
             rgba: thumbnail_bgra_to_rgba(bgra, transparent),
         })
     };
-    Ok(if cached_only {
-        request(SIIGBF_THUMBNAILONLY | SIIGBF_RESIZETOFIT | SIIGBF_INCACHEONLY)
-    } else {
-        cache_first(cached_side_wanted(path, size), request)
+    let cached = SIIGBF_THUMBNAILONLY | SIIGBF_RESIZETOFIT | SIIGBF_INCACHEONLY;
+    if reading == Reading::Cache {
+        return Ok(request(cached));
+    }
+    let min_side = cached_side_wanted(path, size);
+    if reading == Reading::File && is_transparent_jxl(path) {
+        let clear = with_transparency(min_side, request(cached), || {
+            uncached(&factory.cast().ok()?, size)
+        });
+        if clear.is_some() {
+            return Ok(clear);
+        }
+    }
+    Ok(cache_first(min_side, request))
+}
+
+/// Whether `path` is a JPEG XL picture with an alpha channel, by its first bytes. Windows' decoder
+/// for them says none of its pictures has transparency, so the thumbnail cache drops it from the
+/// larger ones and leaves black there (#3014).
+fn is_transparent_jxl(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        arke_core::filetype::is_jxl_extension(&ext.to_string_lossy().to_lowercase())
+    }) && std::fs::File::open(path)
+        .ok()
+        .and_then(|mut file| arke_core::photo_header::jxl_has_alpha(&mut file))
+        == Some(true)
+}
+
+/// The `cached` thumbnail of a picture that has transparency, if it still has it and is `min_side`
+/// or more, else a `fresh` one.
+fn with_transparency(
+    min_side: u32,
+    cached: Option<Thumbnail>,
+    fresh: impl FnOnce() -> Option<Thumbnail>,
+) -> Option<Thumbnail> {
+    cached
+        .filter(|t| {
+            t.width.max(t.height) >= min_side
+                && t.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != u8::MAX)
+        })
+        .or_else(fresh)
+}
+
+/// The thumbnail of `item` right from its provider, which the cache neither gives nor keeps, for a
+/// picture that is known to have transparency: its alpha channel is taken whatever Windows says of
+/// it.
+fn uncached(item: &IShellItem, size: u32) -> Option<Thumbnail> {
+    let shared = shared_thumbnail(item, size, WTS_FORCEEXTRACTION | WTS_EXTRACTDONOTCACHE)?;
+    // SAFETY: a valid interface, which owns the bitmap and outlives its reading.
+    let bitmap = unsafe { shared.GetSharedBitmap() }.ok()?;
+    let (width, height, bgra) = bitmap_bgra(bitmap)?;
+    Some(Thumbnail {
+        width,
+        height,
+        rgba: thumbnail_bgra_to_rgba(bgra, Some(true)),
     })
 }
 
@@ -413,15 +465,21 @@ fn cached_alpha(item: &IShellItem, size: u32, in_cache: bool) -> Option<bool> {
         // Taken from the cache when it is there, which it is right after `GetImage`.
         WTS_EXTRACT
     };
+    // SAFETY: a valid interface.
+    let format = unsafe { shared_thumbnail(item, size, flags)?.GetFormat() }.ok()?;
+    Some(format == WTSAT_ARGB)
+}
+
+/// The thumbnail of `item` from the thumbnail cache's own interface, which says more of it than
+/// `GetImage`.
+fn shared_thumbnail(item: &IShellItem, size: u32, flags: WTS_FLAGS) -> Option<ISharedBitmap> {
     let mut picture: Option<ISharedBitmap> = None;
     // SAFETY: COM is initialized on this thread (the caller holds an item).
     let cache: IThumbnailCache =
         unsafe { CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER) }.ok()?;
     // SAFETY: valid interfaces; picture is a valid out pointer for the call.
     unsafe { cache.GetThumbnail(item, size, flags, Some(&raw mut picture), None, None) }.ok()?;
-    // SAFETY: a valid interface.
-    let format = unsafe { picture?.GetFormat() }.ok()?;
-    Some(format == WTSAT_ARGB)
+    picture
 }
 
 /// Reads an HBITMAP as straight-alpha RGBA.
@@ -812,6 +870,45 @@ mod tests {
             0,
             "a video's frame is slow to make"
         );
+    }
+
+    /// #3014: a picture known to have transparency is made again only where the cached one lost it
+    /// or is too small.
+    #[test]
+    fn a_cached_picture_that_lost_its_transparency_is_made_again() {
+        let sized = |side: u32, alpha: u8| Thumbnail {
+            width: side,
+            height: side,
+            rgba: [1, 2, 3, 255, 1, 2, 3, alpha].to_vec(),
+        };
+        let fresh = || Some(sized(512, 0));
+        let got = |cached| with_transparency(384, cached, fresh);
+        assert_eq!(got(Some(sized(512, 255))), fresh(), "black in its place");
+        assert_eq!(got(Some(sized(96, 0))), fresh(), "too small");
+        assert_eq!(got(None), fresh(), "not cached");
+        let kept = with_transparency(384, Some(sized(400, 0)), || panic!("made again"));
+        assert_eq!(kept, Some(sized(400, 0)));
+        assert_eq!(with_transparency(0, None, || None), None);
+    }
+
+    /// Only a JPEG XL file with an alpha channel is told to have one, by what is in it.
+    #[test]
+    fn a_transparent_jxl_is_told_by_its_header() {
+        let dir = crate::windows::long_tempdir("arke-jxl-");
+        // A header with the default alpha channel, and one with all usual values.
+        let clear = [0xFF, 0x0A, 0x78, 0x19, 0xB0, 0x13, 0x00, 0x4C];
+        for (name, bytes, want) in [
+            ("clear.jxl", &clear[..], true),
+            ("CLEAR.JXL", &clear[..], true),
+            ("solid.jxl", &[0xFF, 0x0A, 0xFB, 0x02][..], false),
+            ("clear.png", &clear[..], false),
+            ("empty.jxl", &[][..], false),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(is_transparent_jxl(&path), want, "{name}");
+        }
+        assert!(!is_transparent_jxl(&dir.path().join("none.jxl")));
     }
 
     #[test]

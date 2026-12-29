@@ -164,8 +164,17 @@ impl Explorer {
             };
             // Keep the insertion target with its bookmark across line breaks.
             if horizontal {
-                rows.push(div().flex().flex_none().items_center().h(theme::scaled_px(34.))
-                    .max_w_full().child(gap).child(row).into_any_element());
+                rows.push(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(theme::scaled_px(34.))
+                        .max_w_full()
+                        .child(gap)
+                        .child(row)
+                        .into_any_element(),
+                );
             } else {
                 rows.push(gap.into_any_element());
                 rows.push(row.into_any_element());
@@ -185,9 +194,8 @@ impl Explorer {
     ) -> AnyElement {
         self.init_book(cx);
         icons::request(self, self.bookmarks.popup.as_ref(), cx);
-        let limit = SettingsStore::try_global(cx).map_or(2, |store| {
-            store.read(cx).settings.bookmark_rows.clamp(1, 4)
-        });
+        let limit = SettingsStore::try_global(cx)
+            .map_or(2, |store| store.read(cx).settings.bookmark_rows.clamp(1, 4));
         let bar = div()
             .id("bookmarks")
             .flex()

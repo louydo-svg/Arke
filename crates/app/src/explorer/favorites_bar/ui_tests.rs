@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::SettingsStore;
 
 fn press(cx: &mut VisualTestContext, id: &str) {
     let at = bounds(cx, id).center();
@@ -9,15 +10,19 @@ fn press(cx: &mut VisualTestContext, id: &str) {
 fn bookmarks_ui_wrap_respects_limit(cx: &mut TestAppContext) {
     let (ws, _, cx) = window_and_shell(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| {
-        s.settings.favorites = Some(vec![p("long-bookmark-name")]);
-        s.settings.pinned.clear();
-        s.mark_loaded(cx);
-    }));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.settings.favorites = Some(vec![p("long-bookmark-name")]);
+            s.settings.pinned.clear();
+            s.mark_loaded(cx);
+        })
+    });
     refresh(cx);
     let height = bounds(cx, "bookmarks").size.height;
     let width = bounds(cx, "bookmark-bar-0").size.width;
-    let items = (0..45).map(|i| (p(&format!("extra-long-bookmark-number-{i}")), false)).collect::<Vec<_>>();
+    let items = (0..45)
+        .map(|i| (p(&format!("extra-long-bookmark-number-{i}")), false))
+        .collect::<Vec<_>>();
     view.update(cx, |v, cx| v.bookmark_targets(&items, cx));
     refresh(cx);
     let two = bounds(cx, "bookmarks").size.height;

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Global search ("this PC" scope): the index is built only when enabled in settings (off by
 //! default).
 //!
@@ -366,8 +370,7 @@ impl GlobalSearch {
         let cache = self.cache.clone();
         let searches = Arc::clone(&self.searches);
         let (changed_tx, changed_rx) = flume::unbounded::<()>();
-        let (service_tx, service_rx) = flume::bounded::<(Arc<IndexSet>, bool, Option<String>)>(1);
-        crate::explorer::spawn_thread("index-roots", move || {
+        let started = crate::ask::on_thread("index-roots", move || {
             // The background service only applies to real drives, not the fake ones in tests.
             let installed = matches!(roots, Roots::LocalDrives)
                 && crate::platform::sys::search_service_installed();
@@ -408,11 +411,11 @@ impl GlobalSearch {
             let service = IndexSet::start(fs, options, move || {
                 let _ = changed_tx.send(());
             });
-            // Receiver already gone (turned off again): the service drops here and stops.
-            let _ = service_tx.send((Arc::new(service), installed, outdated));
+            // Nobody waiting any more (turned off again): the service is dropped and stops.
+            (Arc::new(service), installed, outdated)
         });
         self.worker = Some(cx.spawn(async move |this, cx| {
-            let Ok((service, installed, outdated)) = service_rx.recv_async().await else {
+            let Some((service, installed, outdated)) = started.await else {
                 return;
             };
             let stored = this.update(cx, |this, cx| {
@@ -500,9 +503,8 @@ impl GlobalSearch {
             .map(std::path::Path::to_path_buf);
         let searches = Arc::clone(&self.searches);
         let (changed_tx, changed_rx) = flume::unbounded::<()>();
-        let (service_tx, service_rx) = flume::bounded::<(Arc<IndexService>, bool)>(1);
         let key = root.clone();
-        crate::explorer::spawn_thread("index-net", move || {
+        let started = crate::ask::on_thread("index-net", move || {
             let online = awake && (!real || reachable(&root));
             log::info!(
                 "global search: network location {} ({})",
@@ -550,11 +552,11 @@ impl GlobalSearch {
             let service = IndexService::start(fs, options, move || {
                 let _ = changed_tx.send(());
             });
-            let _ = service_tx.send((Arc::new(service), awake && !online));
+            (Arc::new(service), awake && !online)
         });
         let slot = key.clone();
         let worker = cx.spawn(async move |this, cx| {
-            let Ok((service, offline)) = service_rx.recv_async().await else {
+            let Some((service, offline)) = started.await else {
                 return;
             };
             let key2 = key.clone();
@@ -625,12 +627,14 @@ impl GlobalSearch {
         if offline.is_empty() {
             return;
         }
-        let (tx, rx) = flume::bounded::<Vec<PathBuf>>(1);
-        crate::explorer::spawn_thread("index-net-recheck", move || {
-            let _ = tx.send(offline.into_iter().filter(|r| reachable(r)).collect());
+        let back = crate::ask::on_thread("index-net-recheck", move || {
+            offline
+                .into_iter()
+                .filter(|r| reachable(r))
+                .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
-            let Ok(back) = rx.recv_async().await else {
+            let Some(back) = back.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -690,10 +694,9 @@ impl GlobalSearch {
         // this one stops scanning instead of finishing for nobody.
         let cancel = Arc::new(AtomicBool::new(false));
         // Its own thread rather than the executor's pool: reading visited items from disk blocks.
-        let (tx, rx) = flume::bounded(1);
         let flag = Arc::clone(&cancel);
-        crate::explorer::spawn_thread("global-search", move || {
-            if let Some(found) = query_indexes(
+        let found = crate::ask::on_thread("global-search", move || {
+            query_indexes(
                 &Indexes {
                     local: &service,
                     net: &net,
@@ -704,13 +707,11 @@ impl GlobalSearch {
                 similar,
                 best,
                 flag.as_ref(),
-            ) {
-                let _ = tx.send(found);
-            }
+            )
         });
         Some(cx.background_executor().spawn(async move {
             let _cancel_on_drop = CancelOnDrop(cancel);
-            rx.recv_async().await.unwrap_or_default()
+            found.await.flatten().unwrap_or_default()
         }))
     }
 
@@ -729,18 +730,16 @@ impl GlobalSearch {
         };
         self.service_busy = true;
         cx.notify();
-        let (tx, rx) = flume::bounded::<bool>(1);
-        crate::explorer::spawn_thread("index-service-setup", move || {
+        let set_up = crate::ask::on_thread("index-service-setup", move || {
             let args = if install {
                 let Some(user) = crate::platform::sys::search_service_user() else {
-                    let _ = tx.send(false);
-                    return;
+                    return false;
                 };
                 format!("--indexd install --user {user}")
             } else {
                 "--indexd uninstall".to_string()
             };
-            let ok = match crate::platform::sys::run_elevated(&exe, &args) {
+            match crate::platform::sys::run_elevated(&exe, &args) {
                 Ok(0) => true,
                 Ok(code) => {
                     log::warn!(
@@ -757,11 +756,10 @@ impl GlobalSearch {
                     );
                     false
                 }
-            };
-            let _ = tx.send(ok);
+            }
         });
         cx.spawn(async move |this, cx| {
-            let ok = rx.recv_async().await.unwrap_or(false);
+            let ok = set_up.await.unwrap_or(false);
             let _ = this.update(cx, |this, cx| {
                 this.service_busy = false;
                 if ok && this.enabled {
@@ -949,11 +947,14 @@ impl NotSearchable {
 /// ([`indexed_tree`] reads them too): what the integration API (`api.rs`) answers `search` from,
 /// on a thread that isn't the UI thread's and has no GPUI context. The best `limit` exact matches
 /// in the order the This PC search lists them (similar names are left out). Blocks.
+///
+/// With them, how many items match in all: `None` when that can't be told (a query with a
+/// folder's name in it that has more matches than asked for).
 pub(crate) fn search_published(
     query: &str,
     limit: usize,
     cancel: &AtomicBool,
-) -> Result<Vec<IndexHit>, NotSearchable> {
+) -> Result<(Vec<IndexHit>, Option<usize>), NotSearchable> {
     let local = LOCAL_SERVICE.read().upgrade().ok_or(NotSearchable::Off)?;
     if local.status().count.is_none() {
         return Err(NotSearchable::Building);
@@ -962,7 +963,7 @@ pub(crate) fn search_published(
     let query = iq::without_content(query);
     let query = query.trim();
     if query.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Some(0)));
     }
     let net = NET_SERVICES.read().clone();
     let indexes = Indexes {
@@ -970,9 +971,22 @@ pub(crate) fn search_published(
         net: &net,
         history: crate::search_history::published_for_search(),
     };
-    query_indexes(&indexes, query, limit, false, BestBy::Match, cancel)
+    // One more than asked for tells whether there are more; only then are they counted.
+    let mut hits = query_indexes(&indexes, query, limit + 1, false, BestBy::Match, cancel)
         .map(|found| found.exact)
-        .ok_or(NotSearchable::Cancelled)
+        .ok_or(NotSearchable::Cancelled)?;
+    if hits.len() <= limit {
+        let total = hits.len();
+        return Ok((hits, Some(total)));
+    }
+    hits.truncate(limit);
+    let clock = crate::platform::sys::clock();
+    let total = net
+        .iter()
+        .map(|service| service.count_until(query, clock, NameMatch::Exact, false, cancel))
+        .chain([local.count_until(query, clock, NameMatch::Exact, false, cancel)])
+        .sum::<Option<usize>>();
+    Ok((hits, total))
 }
 
 /// Sets the flag when dropped (a search task dropped before its result arrived).

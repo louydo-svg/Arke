@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Selecting in search results (#413) and opening a hit's folder from its Location (#398).
 //!
 //! The results use the file list's own [`Selection`], keyed by each hit's path below the search
@@ -19,6 +23,7 @@ use arke_core::{Entry, NavKind, SearchHit, SearchResults, Selection};
 use gpui::{Bounds, Context, Modifiers, Pixels, ScrollStrategy, point, px};
 
 use super::Explorer;
+use super::selection::{OnRelease, release_selection};
 use super::similar::{hit_at_row, row_of_hit};
 
 /// Most tabs one "Open file location in new tab" opens (#487, #695).
@@ -142,9 +147,10 @@ impl Explorer {
         Some(keys)
     }
 
-    /// A new query, or no results: nothing chosen yet.
+    /// A new query, or no results: nothing chosen yet, and nothing renamed.
     pub(super) fn reset_search_pick(&mut self) {
         self.search_pick = SearchPick::default();
+        self.search.renamed.clear();
     }
 
     /// Whether hit `ix` is selected.
@@ -157,7 +163,7 @@ impl Explorer {
     }
 
     /// Hit `ix` is selected (`false` past the end).
-    fn hit_ix_selected(&self, ix: usize) -> bool {
+    pub(super) fn hit_ix_selected(&self, ix: usize) -> bool {
         self.search
             .results
             .as_ref()
@@ -248,11 +254,11 @@ impl Explorer {
         self.search.cursor = Some(ix);
     }
 
-    /// A Ctrl+click on the selected hit `ix` was let go: it leaves the selection.
-    pub(super) fn search_toggle(&mut self, ix: usize) {
-        if let Some(keys) = self.search_keys() {
-            self.search_pick.selection.toggle(&keys, ix);
-        }
+    /// The press on hit `ix` was let go ([`release_selection`]). Whether it changed anything.
+    pub(super) fn search_release(&mut self, ix: usize, then: OnRelease, clicks: usize) -> bool {
+        self.search_keys().is_none_or(|keys| {
+            release_selection(&mut self.search_pick.selection, &keys, ix, then, clicks)
+        })
     }
 
     /// Whether the user selected some hit, so that every hit's check box shows; the one that only
@@ -361,7 +367,7 @@ impl Explorer {
     /// chose; `why` says what stays where it is. A selection the user made keeps the hits that are
     /// still there. Returns whether anything is shown otherwise than before.
     pub(super) fn show_search_results(&mut self, results: SearchResults, why: Fresh) -> bool {
-        let mut results = self.without_gone(results);
+        let mut results = self.with_renamed(self.without_gone(results));
         // The hits shown until now, when these are the same query's.
         let before = self
             .search
@@ -388,6 +394,8 @@ impl Explorer {
             (None, _) if self.similar_focused() => None,
             // The user took the selection away: a change elsewhere doesn't bring one.
             (None, Some(_)) if self.search_pick.picked => None,
+            // Nothing is picked out of the whole shelf, as in a folder just opened.
+            (None, _) if self.shows_shelf() && self.nothing_to_search() => None,
             (None, _) => Some(0),
         };
         self.search.results = Some(results);
@@ -525,17 +533,12 @@ impl Explorer {
         };
         let at = self.similar_row().map(|(at, _)| at);
         let hits = self.marquee_rows(area, keys.len(), |row| hit_at_row(row, at));
-        // The selection before the drag (kept with Ctrl) and the hits in the box.
-        let selection = &mut self.search_pick.selection;
-        let inside = hits
-            .iter()
-            .filter_map(|&ix| keys.get(ix).map(|e| Arc::clone(&e.name)));
-        selection.select_names(super::marquee::marquee_selection(base, inside, toggle));
-        if let Some(&last) = hits.last() {
-            self.search.cursor = Some(last);
+        if !hits.is_empty() {
             self.similar.unfocus();
-            selection.set_cursor_name(keys.get(last).map(|e| Arc::clone(&e.name)));
         }
+        let cursor = &mut self.search.cursor;
+        let selection = &mut self.search_pick.selection;
+        super::marquee::select_hits(selection, &keys, cursor, &hits, base, toggle);
     }
 
     // ───────────────────────── Location (#398) ─────────────────────────

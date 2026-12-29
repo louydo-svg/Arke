@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: checks over the source: design tokens, UI text and which layer code is in.
 
 use super::*;
@@ -64,6 +68,7 @@ fn ui_code_uses_theme_tokens() {
 ///    Developer-facing text (comments, logs, assertions, panic messages) and tests are exempt.
 /// 2. Every locale key used in code, tests in `tests/` included, exists in the yml for every
 ///    language.
+/// 3. Every key of the yml is one the source asks for ([`assert_every_text_is_used`]).
 #[test]
 #[expect(clippy::too_many_lines, reason = "checks every locale key in one pass")]
 fn ui_text_comes_from_locales() {
@@ -81,10 +86,17 @@ fn ui_text_comes_from_locales() {
     let mut hardcoded = Vec::new();
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut defined: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // Every string of the source, and the code between them: a superset that can't lose step.
+    let mut named: BTreeSet<String> = BTreeSet::new();
 
     for krate in ["app", "core", "formats", "platform", "ui"] {
         let dir = crates.join(krate);
         for (name, path) in rust_sources(&dir.join("src")) {
+            // This file names keys to talk about them, not to show them.
+            if !(krate == "app" && name == "tests/source_checks.rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                named.extend(source.split('"').map(str::to_owned));
+            }
             if name == "tests.rs" {
                 continue;
             }
@@ -190,6 +202,49 @@ fn ui_text_comes_from_locales() {
         incomplete.is_empty(),
         "keys missing a language: {incomplete:?}"
     );
+    assert_every_text_is_used(defined.keys(), &named);
+}
+
+/// Keys no string of the source spells out, each with why it stays.
+const KEYS_NOT_SPELLED_OUT: &[(&str, &str)] = &[
+    ("query.dm.today", "core's `date_word` builds it"),
+    ("query.dm.yesterday", "core's `date_word` builds it"),
+    ("query.dm.thisweek", "core's `date_word` builds it"),
+    ("query.dm.thismonth", "core's `date_word` builds it"),
+    ("query.dm.thisyear", "core's `date_word` builds it"),
+];
+
+/// Every key of the locale files is in `named`, is put together from what is, or is listed.
+fn assert_every_text_is_used<'a>(
+    defined: impl Iterator<Item = &'a String>,
+    named: &std::collections::BTreeSet<String>,
+) {
+    let commands: std::collections::BTreeSet<String> = crate::commands::COMMANDS
+        .iter()
+        .map(|command| format!("cmd.{}", command.id))
+        .collect();
+    let asked = |key: &str| {
+        named.contains(key)
+            || commands.contains(key)
+            // A menu row's access key goes by the row's name.
+            || key.strip_prefix("access.").is_some_and(|row| {
+                named.contains(row.strip_suffix("_linux").unwrap_or(row))
+            })
+            // `tn!` adds the form to the key it is given.
+            || key
+                .strip_suffix("_one")
+                .or_else(|| key.strip_suffix("_other"))
+                .is_some_and(|base| named.contains(base))
+            || KEYS_NOT_SPELLED_OUT.iter().any(|(listed, _)| *listed == key)
+    };
+    // `_trash`: the Linux wording of the key without it (`texts.rs`).
+    let unused: Vec<&String> = defined
+        .filter(|key| !asked(key) && !key.strip_suffix("_trash").is_some_and(asked))
+        .collect();
+    assert!(
+        unused.is_empty(),
+        "keys no source asks for: remove them from the locale files: {unused:?}"
+    );
 }
 
 /// Layer checks over every crate's source (`crates/*/src`, `tools/*/src`):
@@ -281,6 +336,9 @@ const STAYS_LOCAL: &[&str] = &[
     // A row of the network dialog's chips read as one radio group, one Tab stop whose arrows
     // pick (#795): the chips are the dialog's own, and the settings' radio group draws tiles.
     "net_dialog.rs chip_group",
+    // The Shelf over the sidebar's bottom row: a panel of rows with the paper's fill, not a
+    // settings card.
+    "workspace/shelf_view/card.rs shelf_card",
     // The open menu's rows as a screen reader is told them, never drawn: the menu draws its
     // rows with MenuRow in its own window.
     "workspace/sidebar/menu.rs told_menu_rows",
@@ -294,20 +352,28 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/compare.rs render_compare_chip",
     "explorer/view/context_bar.rs render_folder_buttons",
     // Shorthands for `compare::toggle`, `action_button` and `ghost_button`, which draw the
-    // Toggle and IconButton components: one per button of the pane bar the user arranges, and
-    // "Extract", which is there in an archive.
+    // Toggle and IconButton components: one per button of the pane bar the user arranges, "New
+    // folder", which is there with and without a selection, and "Extract", which is there in an
+    // archive.
     "explorer/compare.rs render_sync_toggle",
     "explorer/compare.rs render_compare_toggle",
     "explorer/view/context_bar.rs selection_button",
+    "explorer/view/context_bar.rs new_folder_button",
     "explorer/view/context_bar.rs extract_button",
     "explorer/bar_layout.rs edit_layout_button",
     // Named like a control, but only lays out a version's highlight cards in What's new (one
     // large, the others under it); `highlight_view` draws each card.
     "workspace/whats_new_page.rs cards",
+    // Two picture choices of one radio group on the welcome page, over its colored lights: the
+    // group is the settings' `radio_group_with`, the tiles have the lights' own fills.
+    "workspace/welcome/page.rs cards",
     // Shorthands for `view::buttons::ghost_button_inked`, which draws an IconButton.
     "explorer/view/buttons.rs ghost_button",
     "explorer/view/buttons.rs ghost_button_turned",
     "explorer/view/buttons.rs ghost_button_signal",
+    // What a click on a command's key records in its place: a ghost around the Keycap, with an
+    // outline only while a key is waited for, which no Button has.
+    "workspace/settings_panel/shortcuts.rs key_button",
     // The context menu's rows carry access-key underlines, a pin that shows on hover, and
     // submenus that open after a pause; MenuRow is the same look without them.
     "explorer/menu/render.rs pin_button",
@@ -368,7 +434,8 @@ const STAYS_LOCAL: &[&str] = &[
     // Navigation rows at the sidebar's foot (Home, Settings): a sidebar row's look, with the
     // current place's selection.
     "workspace/home_page.rs render_home_button",
-    "workspace/settings_panel.rs render_settings_button",
+    // The sidebar's bottom row: square buttons, raised while what they stand for is shown.
+    "workspace/sidebar/foot.rs foot_button",
     // The collapsed sidebar's rail: square buttons the rail's width, named on hover.
     "workspace/rail.rs rail_button",
     "workspace/rail.rs sidebar_toggle",
@@ -390,6 +457,7 @@ const STAYS_LOCAL: &[&str] = &[
     "workspace/tabstrip.rs strip_scroll_button",
     // The bubble every tooltip draws in: a tooltip, not a control.
     "workspace/tooltips.rs tooltip_card",
+    "explorer/hover_info.rs card",
 ];
 /// What drawing through a component looks like in a function's body.
 const COMPONENTS: &[&str] = &[
@@ -778,6 +846,26 @@ fn every_file_drop_asks_the_drop_policy() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// The app asks for its texts with its own `t!` (`texts.rs`), which is in scope everywhere:
+/// `rust_i18n`'s writes the whole lookup out at each place, close to a megabyte in all.
+#[test]
+fn texts_come_from_the_apps_own_macro() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for (name, path) in rust_sources(&app) {
+        if name == "texts.rs" || name == "tests/source_checks.rs" {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (no, line) in source.lines().enumerate() {
+            if line.contains("rust_i18n::t!") || line.contains("rust_i18n::t;") {
+                problems.push(format!("{name}:{}: {}", no + 1, line.trim()));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 /// Every place in the app something can be let go on, by file: the drop handlers the file has of
 /// its own, the places it describes to the drop policy (`DropPlace`), and what they are. The
 /// first kind is only for drags that carry no files, which reorder something.
@@ -801,7 +889,24 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
         "the path bar: \"...\", and a folder in the bar or its menu",
     ),
     ("explorer/view.rs", 0, 1, "the list's background"),
-    ("explorer/view/list.rs", 0, 2, "a row and a tile"),
+    (
+        "explorer/view/context_bar.rs",
+        0,
+        1,
+        "the split button, which opens folders side by side",
+    ),
+    (
+        "explorer/tagging/list.rs",
+        1,
+        1,
+        "a tag in the list: files get it; the tags reordered",
+    ),
+    (
+        "explorer/view/list.rs",
+        1,
+        2,
+        "a row and a tile; a tag let go on an item",
+    ),
     (
         "explorer/view/photos.rs",
         0,
@@ -817,15 +922,21 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ("spring.rs", 0, 1, "the Back buttons"),
     (
         "workspace/edit_layout.rs",
-        3,
+        4,
         0,
         "the layout editor's pieces",
     ),
     (
-        "workspace/menu_editor.rs",
-        2,
+        "workspace/edit_layout/places.rs",
+        1,
         0,
-        "the menu order page's menu and its box of hidden entries: rows reordered",
+        "the drives and folders of This PC and Network in the layout editor",
+    ),
+    (
+        "workspace/menu_editor.rs",
+        3,
+        0,
+        "the menu order page's menu, its row of icons and its box of hidden entries: rows reordered",
     ),
     (
         "workspace/panes.rs",
@@ -837,8 +948,8 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     (
         "workspace/rail.rs",
         0,
-        3,
-        "the collapsed sidebar's folders, the zips among its favorites and its Recycle Bin",
+        2,
+        "the collapsed sidebar's folders and the zips among its favorites",
     ),
     ("workspace/render.rs", 1, 0, "a tab after the last one"),
     (
@@ -853,6 +964,18 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
         3,
         3,
         "a favorite's folder, the gaps between favorites, the Recycle Bin; favorites reordered",
+    ),
+    (
+        "workspace/sidebar/foot.rs",
+        0,
+        2,
+        "the bottom row's Recycle Bin, and a workspace, which takes an icon",
+    ),
+    (
+        "workspace/sidebar/groups.rs",
+        2,
+        0,
+        "a group of favorites: a favorite into it, the groups reordered",
     ),
     (
         "workspace/sidebar/layout.rs",
@@ -946,6 +1069,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "caption.rs CLOSE_EDGE_HOVERED",
         "drawn by Close; a change refreshes the window (`caption.rs`)",
     ),
+    (
+        "commands.rs OWN",
+        "the user's commands from the settings; changes with them, and what draws from it follows \
+         the settings",
+    ),
     ("crashlog.rs LOG_PATH", "where the crash log goes; set once"),
     (
         "crashlog.rs QUEUE",
@@ -958,6 +1086,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "crashlog.rs ON_PANIC",
         "what a panic saves before the process ends; never drawn",
+    ),
+    (
+        "custom_commands.rs KEPT",
+        "the texts of keys, each kept once; only added to",
     ),
     (
         "explorer.rs CLAIMED",
@@ -1021,9 +1153,13 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("external.rs NEXT", "id counter for list files; never drawn"),
     (
-        "locked_drives.rs LOCKED",
-        "drawn as the lock on drive icons; every change is followed by cx.notify() \
-         (LockedDrivesChanged, DriveLocked, DriveUnlocked)",
+        "drive_looks.rs LOOKS",
+        "drawn as the icons of drives; every change sets the global `DriveLooks`, which the views \
+         that draw drives follow (Stores::DRIVES)",
+    ),
+    (
+        "system_look.rs ON",
+        "whether the system's icons are drawn; a change redraws every window (WINDOW_REFRESHES)",
     ),
     (
         "net_space.rs SLOW",
@@ -1036,17 +1172,17 @@ const SHARED_STATE: &[(&str, &str)] = &[
          redraws the window it is open in",
     ),
     (
-        "explorer/ops.rs NEXT_FLASH",
+        "explorer/ops/clipboard.rs NEXT_FLASH",
         "id counter for copy flashes; never drawn",
     ),
     (
-        "media.rs THUMBNAIL_HANDLERS",
+        "type_facts.rs THUMBNAILS",
         "which extensions have a Windows thumbnail handler, read once in the background; the \
          window draws again when the answer comes",
     ),
     (
-        "media.rs HANDLER_PROBE",
-        "whether the thumbnail handler probe has started; never drawn",
+        "type_facts.rs TAKES_FILES",
+        "which extensions run with files dropped on them; as above",
     ),
     (
         "search_history.rs PUBLISHED",
@@ -1111,17 +1247,17 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the host process for online-only files; pictures reach the views through the media store",
     ),
     (
-        "media.rs PER_FILE_ICONS",
-        "icon lookup cache; an answer calls the probe's `changed`, which redraws",
-    ),
-    (
-        "media.rs PROBE",
-        "the icon probe thread's queue; never drawn",
+        "type_facts.rs OWN_ICON",
+        "which extensions have no icon of their own; as `THUMBNAILS`",
     ),
     (
         "media.rs PREVIEW_IMAGES",
         "which decoded images are a photo's EXIF preview; changes with the media store's images, \
          whose events redraw the views that draw them",
+    ),
+    (
+        "media.rs SMALL_ART",
+        "which decoded images are an icon Windows has only small; as `PREVIEW_IMAGES`",
     ),
     (
         "layout.rs ORDERS",
@@ -1181,6 +1317,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "platform/linux/shell.rs ACTIONS",
         "other file managers' actions, read when a menu is built; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs GIO",
+        "whether `gio` is on `$PATH`, looked up once; never changes while Arke runs",
     ),
     (
         "platform/linux/shell.rs NEXT_SESSION",
@@ -1269,6 +1409,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "clipboard ownership check; never drawn",
     ),
     (
+        "prefs.rs ARCHIVES_AS_FOLDERS",
+        "asked when an archive is opened; never drawn",
+    ),
+    (
         "prefs.rs FULL_DATES",
         "display preference: set only in prefs::apply, which bumps prefs::Revision",
     ),
@@ -1305,39 +1449,7 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
     (
-        "prefs.rs SHOW_ATTRIBUTES",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_CREATED",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_DIMENSIONS",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_LENGTH",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_EXTENSION",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_LINK_TARGET",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_MODIFIED",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_SIZE",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_TYPE",
+        "prefs.rs SHOWN",
         "display preference: set only in prefs::apply, which bumps prefs::Revision",
     ),
     (
@@ -1505,6 +1617,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the keys shown in menu rows, each kept once as a text; never drawn itself",
     ),
     (
+        "platform/windows/overlay_host.rs PROGRAMS",
+        "the programs that mark files and their helper processes, found once; their marks reach \
+         the views through each tab's `program_marks`",
+    ),
+    (
         "thumb_host.rs PDF_MISSING",
         "Windows has no PDF component, found out once; PDFs are asked of no host after that, and \
          the previews say it; never drawn",
@@ -1601,6 +1718,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "read when a tooltip is about to show, not while a view draws",
     ),
     (
+        "workspace/tooltips.rs DROPPED",
+        "read when a tooltip is made, not while a view draws",
+    ),
+    (
         "workspace.rs PIN_FLASH",
         "set with the settings change the sidebar follows; the flash then animates itself",
     ),
@@ -1641,6 +1762,44 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "workspace/tabghost.rs SHOWN",
         "a tab drag; GPUI refreshes the window on every move of a drag",
+    ),
+    // Arke in a browser
+    (
+        "platform/web/files.rs BINNED",
+        "what is in the bin and where it was; views list the bin, whose folder tells of changes",
+    ),
+    ("platform/web/files.rs NEXT", "id counter; never drawn"),
+    (
+        "platform/web/shell.rs CLIPBOARD",
+        "asked when something is pasted, like the clipboard of a system",
+    ),
+    (
+        "web.rs APP",
+        "the app itself, for the page's calls; set once",
+    ),
+    (
+        "web.rs ON_CAPTION",
+        "what the page does for the caption buttons; never drawn",
+    ),
+    ("web.rs FONTS", "given by the page before the first window"),
+    ("web.rs LOCALE", "given by the page before the first window"),
+    (
+        "web.rs UTC_OFFSET",
+        "given by the page before the first window",
+    ),
+    (
+        "web/page.rs MANY",
+        "the many files made for the page, which asks for them; never drawn",
+    ),
+    ("web/page.rs JOBS", "threads to start; never drawn"),
+    ("web/page.rs NEW_JOB", "wakes who waits for JOBS"),
+    (
+        "web/page.rs PARALLELISM",
+        "given by the page before the first window",
+    ),
+    (
+        "web/page.rs WORKER",
+        "whether this thread may wait; never drawn",
     ),
 ];
 
@@ -1692,8 +1851,17 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     ),
     (
         "file_icons.rs Drawn",
-        "type icons already drawn, filled in as a view draws; the same look always gives the \
-         same picture",
+        "type and place icons already drawn, filled in as a view draws; the same look always \
+         gives the same picture",
+    ),
+    (
+        "system_look.rs Icons",
+        "the system's icons as read; one that comes redraws every window (WINDOW_REFRESHES)",
+    ),
+    (
+        "drive_looks.rs Reads",
+        "whether the drives are being looked at, so a read isn't started twice; never drawn (what \
+         was found is `DriveLooks`)",
     ),
     (
         "drive_check.rs State",
@@ -1726,7 +1894,7 @@ const NOT_DRAWN: &[(&str, &str)] = &[
          when it ends; nothing draws from it",
     ),
     (
-        "explorer/ops.rs CopyFlash",
+        "explorer/ops/clipboard.rs CopyFlash",
         "the rows to flash after a copy, read as the list draws; set with the notify that \
          redraws the pane and cleared by its own timer, which notifies too",
     ),
@@ -1751,6 +1919,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     (
         "explorer/dnd.rs DropHover",
         "a drag; GPUI refreshes the window on every move of a drag",
+    ),
+    (
+        "explorer/dnd.rs Landing",
+        "what a drop puts in the icon it was let go on; GPUI refreshes the window on a drop, and \
+         the sidebar asks for each frame while it goes in",
     ),
     (
         "explorer/dnd.rs EdgeScrolling",
@@ -1787,14 +1960,18 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "folder sizes; results reach the lists through their own events",
     ),
     (
-        "explorer/view.rs BackdropHeld",
-        "whether the background image is held in memory; the image is drawn from the theme, \
+        "explorer/backdrop.rs BackdropHeld",
+        "which background image is held in memory; what is set to be drawn comes from the theme, \
          not from this",
     ),
     (
         "platform/windows/folder_handler.rs Wishes",
         "where the folder handler's thread takes a moved exe and the give-back on quit; never \
          drawn",
+    ),
+    (
+        "json_store.rs OpenFiles",
+        "the stores with a file, to save them all; never drawn",
     ),
     (
         "low_memory.rs Subscribers",
@@ -1841,6 +2018,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "holds the WorkspaceStore entity, which views follow",
     ),
     (
+        "tags.rs GlobalTags",
+        "holds the TagStore entity, which views follow",
+    ),
+    (
         "search_history.rs GlobalHistory",
         "holds the SearchHistory entity, which views follow",
     ),
@@ -1869,6 +2050,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "a press comes from a finger; read when a drag starts",
     ),
     (
+        "update.rs AdminSetup",
+        "whether the installer run as administrator is running; read when a quit is asked for, \
+         never drawn (the card follows UpdateState)",
+    ),
+    (
         "update_quiet.rs HostGlobal",
         "the updater's system access; never drawn",
     ),
@@ -1879,6 +2065,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     (
         "workspace/pindrop.rs PinDrop",
         "a drag; GPUI refreshes the window on every move, and the folder check refreshes too",
+    ),
+    (
+        "workspace/shelf_hint.rs DragRest",
+        "a drag; the window is refreshed as the hint comes, and as the drag ends",
     ),
     (
         "workspace/welcome.rs WelcomeDecided",
@@ -2052,6 +2242,8 @@ fn non_test_lines(source: &str) -> Vec<(usize, &str, bool)> {
 fn mutable_statics(source: &str) -> Vec<(usize, String)> {
     const INTERIOR: &[&str] = &[
         "Atomic", "Mutex", "RwLock", "OnceLock", "LazyLock", "OnceCell", "Cell<", "Condvar",
+        // Arke's own, with a lock inside.
+        "TypeFact",
     ];
     let lines: Vec<&str> = source.lines().collect();
     let mut found = Vec::new();
@@ -2127,6 +2319,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/dnd.rs decide_for_test", OUTSIDE),
     ("app/explorer/dnd.rs drop_for_test", OUTSIDE),
     ("app/explorer/dnd.rs drop_hover_for_test", INSIDE),
+    ("app/explorer/dnd.rs landed_for_test", MOTION),
     ("app/explorer/dnd.rs on_row_mouse_down_for_test", OUTSIDE),
     ("app/explorer/filters.rs panel_geometry_for_test", DRAWN),
     ("app/explorer/marquee.rs grid_left_for_test", DRAWN),
@@ -2137,6 +2330,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/marquee.rs marquee_started_for_test", INSIDE),
     ("app/explorer/marquee.rs set_list_scroll_for_test", DRAWN),
     ("app/explorer/menu.rs cues_shown_for_test", DRAWN),
+    ("app/explorer/menu.rs icon_buttons_for_test", DRAWN),
     ("app/explorer/menu.rs icon_row_for_test", DRAWN),
     ("app/explorer/menu.rs opened_at_for_test", SETS_UP),
     ("app/explorer/menu.rs opens_left_for_test", DRAWN),
@@ -2167,6 +2361,9 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/preview.rs divider_drag_for_test", INSIDE),
     ("app/explorer/preview.rs preview_landed_for_test", OUTSIDE),
     ("app/explorer/preview/load.rs show_loading_for_test", INSIDE),
+    ("app/explorer/preview/markdown.rs pictures_for_test", INSIDE),
+    ("app/explorer/preview/markdown.rs rows_for_test", INSIDE),
+    ("app/explorer/preview/markdown.rs text_for_test", INSIDE),
     (
         "app/explorer/preview/pdf_pane.rs pane_pdf_pages_for_test",
         DRAWN,
@@ -2291,8 +2488,12 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/whats_new_page.rs whats_new_for_test",
         REACHES,
     ),
-    // Stands in for a server that keeps no extended attributes (#2228).
-    ("platform/windows/fast_copy.rs refuse_eas_for_test", SETS_UP),
+    // Stands in for a server that keeps no extended attributes (#2228), and for a drive whose
+    // folders no other can be made like.
+    (
+        "platform/windows/fast_copy.rs refuse_extras_for_test",
+        SETS_UP,
+    ),
     // Stands in for security software that refuses Arke's own copy of a file.
     ("platform/windows/fast_copy.rs refuse_for_test", SETS_UP),
     // Stands in for a drive that refuses copy flags (Remote Desktop's redirected drives, #1804),
@@ -2383,6 +2584,12 @@ fn test_hooks(source: &str) -> Vec<(usize, String)> {
 /// the disk: it can be in an archive.
 const ASKS_FOR_A_SERVER: &[(&str, usize, &str)] = &[
     (
+        "app/assets.rs",
+        2,
+        "the icon of a network place says what its server speaks, and a mapped drive has one of \
+         the system's",
+    ),
+    (
         "app/explorer.rs",
         1,
         "the key file of a saved server: the saved ones are all servers",
@@ -2413,6 +2620,7 @@ const ASKS_FOR_A_SERVER: &[(&str, usize, &str)] = &[
         1,
         "a server's connection stands in for a drive; an archive has its file's drive",
     ),
+    ("app/place_names.rs", 1, "the name of a saved server"),
     (
         "app/remote_shell.rs",
         1,
@@ -2443,11 +2651,6 @@ const ASKS_FOR_A_SERVER: &[(&str, usize, &str)] = &[
         "app/workspace/sidebar/menu.rs",
         2,
         "what can't be done on a phone or at a server's top; both ask in_archive as well",
-    ),
-    (
-        "app/workspace/sidebar/tree.rs",
-        1,
-        "the name of a saved server",
     ),
     (
         "core/remote.rs",
@@ -2555,6 +2758,10 @@ const HANDED_ON_UNASKED: &[(&str, &str)] = &[
          one",
     ),
     (
+        "network_locations_to",
+        "only compared with where the system's own network locations lead",
+    ),
+    (
         "opens_as_folder",
         "by the type in its name: the system sees no path",
     ),
@@ -2631,6 +2838,12 @@ fn the_remote_shell_keeps_other_paths_from_the_system() {
 /// and the views that draw it follow it (`redraw::follow`).
 const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
     (
+        "system_look.rs",
+        3,
+        "whose icons files, folders and drives have, and the system's as they are read: every \
+         view draws them",
+    ),
+    (
         "follow_settings.rs",
         2,
         "the language, and Windows' names for file types: every text drawn can change",
@@ -2647,10 +2860,21 @@ const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
         "the pin zone's folder check during a drag (PinDrop, listed in NOT_DRAWN)",
     ),
     (
+        "explorer/backdrop.rs",
+        1,
+        "the background image is made anew for a larger screen: every window drew the one that \
+         goes",
+    ),
+    (
         "fresh_redraw.rs",
         1,
         "the hidden command for screenshot comparisons: drawing every window from nothing is \
          what it is for",
+    ),
+    (
+        "web.rs",
+        1,
+        "the page asks for a frame, to copy the picture of its only window",
     ),
 ];
 
@@ -2685,6 +2909,85 @@ fn window_refreshes_are_listed() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// A file that has something, how often, and why.
+type Listed = (&'static str, usize, &'static str);
+
+/// What a list of items is made of, and the only files that may have each part, each with how
+/// often and why it isn't the list's own. The files' list (a folder, search results, the bin) has
+/// one of each: a list that is written apart misses every fix the other gets. A new one uses the
+/// list's; ask before adding a row here.
+const LIST_PARTS: &[(&str, &[Listed])] = &[
+    (
+        "uniform_list(",
+        &[
+            ("explorer/view/shells.rs", 1, "the list"),
+            (
+                "workspace/shelf_view/card.rs",
+                1,
+                "the Shelf's card, part of the sidebar and its keys; it selects as the list does",
+            ),
+            (
+                "explorer/conflict_dialog.rs",
+                1,
+                "a choice for each name, not items: nothing is selected or dragged",
+            ),
+            ("explorer/preview/pdf_pane.rs", 1, "a document's pages"),
+            ("net_dialog.rs", 1, "a dropdown's options"),
+            (
+                "workspace/settings_panel/rows.rs",
+                1,
+                "a dropdown's options",
+            ),
+        ],
+    ),
+    (
+        "marquee_box(",
+        &[("explorer/marquee/drawn.rs", 2, "the selection rectangle")],
+    ),
+    (
+        "CursorStyle::ResizeLeftRight",
+        &[("explorer/header.rs", 1, "the dividers between columns")],
+    ),
+    (
+        "BTreeSet<usize>",
+        &[(
+            "workspace/whats_new_page.rs",
+            1,
+            "which sections are open, not a selection",
+        )],
+    ),
+];
+
+/// Every list of items uses the parts of the one list: outside test code, each part is only where
+/// [`LIST_PARTS`] says, as often as it says.
+#[test]
+fn list_parts_are_shared() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for (name, path) in rust_sources(&dir) {
+        if name == "tests.rs" || name.starts_with("tests/") || name.ends_with("/tests.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines = non_test_lines(&source);
+        for (part, files) in LIST_PARTS {
+            let found = lines
+                .iter()
+                .filter(|(_, code, _)| code.contains(part))
+                .count();
+            let listed = files.iter().find(|(file, ..)| *file == name);
+            let listed = listed.map_or(0, |(_, count, _)| *count);
+            if found != listed {
+                problems.push(format!(
+                    "app/{name}: {part} {found} times, listed {listed}. A list of items uses the \
+                     file list's (docs/architecture.md, \"Lists of items\")"
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 /// Locale texts that name a key a command has by default although it isn't Arke's key, each with
 /// why.
 const KEY_IN_TEXT_ALLOWED: &[(&str, &str)] = &[
@@ -2696,6 +2999,10 @@ const KEY_IN_TEXT_ALLOWED: &[(&str, &str)] = &[
         "menuorder.keys",
         "Shift+Alt (and Alt) with the arrows on a row of the menu order's lists: the rows' own \
          keys in their own key context (menu_editor::bind_keys), not Go up",
+    ),
+    (
+        "menuorder.group_keys",
+        "the same rows' keys for groups, not Back, Forward and Rename",
     ),
 ];
 

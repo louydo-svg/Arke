@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings › Search: the whole-PC search and where the search box starts, the index, which drives,
 //! folders and network locations it covers, and the ranking. Everything after the first group
 //! only matters while the whole-PC search is on (`registry.rs` dims it otherwise).
@@ -9,7 +13,6 @@ use std::time::{Duration, SystemTime};
 
 use arke_core::index_service::{HOT_FOLDER_THRESHOLD, HOT_FOLDERS_MAX, IndexStatus, RootStatus};
 use gpui::{AnyElement, App, ClickEvent, Context, SharedString, div, prelude::*};
-use rust_i18n::t;
 
 use super::exclude_box::exclude;
 use super::rows::{

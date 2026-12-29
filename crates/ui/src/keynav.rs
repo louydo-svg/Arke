@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Moving through a page's controls with the keyboard (#322): Tab and Shift+Tab go from control
 //! to control in the order they are drawn, Space and Enter press the one with the focus, and a
 //! ring shows which one it is while the keyboard is in use.
@@ -135,6 +139,20 @@ pub fn list_step(key: &gpui::Keystroke, at: usize, count: usize) -> Option<usize
     })
 }
 
+/// The row after `at` (`forward`) or before it in a list of `count`, round from either end to the
+/// other, as in a menu. With no row yet, the first going forward and the last going back. 0 for an
+/// empty list.
+#[must_use]
+pub fn step_around(at: Option<usize>, count: usize, forward: bool) -> usize {
+    let last = count.saturating_sub(1);
+    match at {
+        Some(at) if forward => (at + 1).checked_rem(count).unwrap_or(0),
+        Some(at) => (at + last).checked_rem(count).unwrap_or(0),
+        None if forward => 0,
+        None => last,
+    }
+}
+
 /// How a row of a [`list_row`] list shows that it has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowFocus {
@@ -239,10 +257,10 @@ pub fn show(bounds: Bounds<Pixels>, window: &mut Window) {
 }
 
 /// How far to move the content (positive: down) so `item` is inside `view`, `margin` from its
-/// edges where there is room; 0 when it already is.
+/// edges where there is room; 0 when it already is. One taller than `view` has its top shown.
 pub fn shift_to_show(item: Bounds<Pixels>, view: Bounds<Pixels>, margin: Pixels) -> Pixels {
     let margin = margin.min((view.size.height - item.size.height).max(px(0.)) / 2.);
-    if item.top() < view.top() + margin {
+    if item.top() < view.top() + margin || item.size.height > view.size.height {
         view.top() + margin - item.top()
     } else if item.bottom() > view.bottom() - margin {
         view.bottom() - margin - item.bottom()
@@ -282,6 +300,24 @@ mod tests {
     }
 
     #[test]
+    fn a_step_goes_round_from_one_end_to_the_other() {
+        assert_eq!(step_around(Some(2), 5, true), 3);
+        assert_eq!(step_around(Some(2), 5, false), 1);
+        assert_eq!(step_around(Some(4), 5, true), 0, "past the last");
+        assert_eq!(step_around(Some(0), 5, false), 4, "before the first");
+        assert_eq!(step_around(Some(0), 1, true), 0);
+        assert_eq!(step_around(Some(0), 1, false), 0);
+    }
+
+    #[test]
+    fn a_step_from_no_row_starts_at_an_end() {
+        assert_eq!(step_around(None, 5, true), 0);
+        assert_eq!(step_around(None, 5, false), 4);
+        assert_eq!(step_around(None, 0, false), 0, "an empty list");
+        assert_eq!(step_around(Some(0), 0, true), 0);
+    }
+
+    #[test]
     fn a_control_in_view_doesnt_move() {
         assert_eq!(shift_to_show(at(100., 40.), at(0., 500.), px(24.)), px(0.));
     }
@@ -304,6 +340,11 @@ mod tests {
         assert_eq!(
             shift_to_show(at(-100., 800.), at(0., 500.), px(24.)),
             px(100.)
+        );
+        assert_eq!(
+            shift_to_show(at(300., 800.), at(0., 500.), px(24.)),
+            px(-300.),
+            "not its end"
         );
     }
 }

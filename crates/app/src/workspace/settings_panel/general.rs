@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings › General: the language, how Arke starts and stays in the background (`startup.rs`
 //! draws those), and the settings' own data: the backup and "Reset all" (`reset.rs`). The
 //! portable copy's note heads this page and Integration.
@@ -5,7 +9,6 @@
 use std::borrow::Cow;
 
 use gpui::{AnyElement, Context, div, prelude::*};
-use rust_i18n::t;
 
 use super::rows::{card, choice, expander, readable};
 use super::{Page, SettingsPanel, backup};
@@ -14,15 +17,41 @@ use crate::settings::Language;
 use crate::theme;
 
 pub(super) fn bookmark_rows(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    let options = (1..=4).map(|n| (n, Cow::Owned(format!("{n} 列")))).collect::<Vec<_>>();
-    card(Icon::Pin, "最愛列最多顯示幾列", Some(Cow::Borrowed("放不下時自動換列。超過上限可用滾輪捲動，或按「⋯」查看全部。")),
-        choice("bookmark-rows", &options, p.s.bookmark_rows.clamp(1, 4), |s, v| s.bookmark_rows = v, p.ui))
+    let options = (1..=4)
+        .map(|n| (n, Cow::Owned(format!("{n} 列"))))
+        .collect::<Vec<_>>();
+    card(
+        Icon::Pin,
+        "最愛列最多顯示幾列",
+        Some(Cow::Borrowed(
+            "放不下時自動換列。超過上限可用滾輪捲動，或按「⋯」查看全部。",
+        )),
+        choice(
+            "bookmark-rows",
+            &options,
+            p.s.bookmark_rows.clamp(1, 4),
+            |s, v| s.bookmark_rows = v,
+            p.ui,
+        ),
+    )
 }
 
 pub(super) fn bookmark_font(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    let options = (12..=16).map(|n| (n, Cow::Owned(n.to_string()))).collect::<Vec<_>>();
-    card(Icon::Pin, "最愛列文字大小", Some(Cow::Borrowed("預設為 14，選單與檔案清單維持原大小。")),
-        choice("bookmark-font", &options, p.s.bookmark_font.clamp(12, 16), |s, v| s.bookmark_font = v, p.ui))
+    let options = (12..=16)
+        .map(|n| (n, Cow::Owned(n.to_string())))
+        .collect::<Vec<_>>();
+    card(
+        Icon::Pin,
+        "最愛列文字大小",
+        Some(Cow::Borrowed("預設為 14，選單與檔案清單維持原大小。")),
+        choice(
+            "bookmark-font",
+            &options,
+            p.s.bookmark_font.clamp(12, 16),
+            |s, v| s.bookmark_font = v,
+            p.ui,
+        ),
+    )
 }
 
 pub(super) fn favorites_bar(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {

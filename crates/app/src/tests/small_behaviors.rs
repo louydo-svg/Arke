@@ -1,22 +1,15 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for three small behaviors: closing the last tab (#253, #255), point to select in
 //! single-click mode (#46) and Home following Windows' "Show recently used files" (#92).
 
 use gpui::{Modifiers, MouseButton, point, px};
 
+use super::kit::single_click;
 use super::*;
 use crate::settings::{LastTabAction, Settings, SettingsStore};
-
-fn single_click(on: bool, cx: &TestAppContext) {
-    cx.update(|cx| {
-        crate::prefs::apply(
-            &Settings {
-                single_click: on,
-                ..Settings::default()
-            },
-            cx,
-        );
-    });
-}
 
 /// Single-click mode with pointing not selecting (#46: Windows 11's File Explorer).
 fn single_click_without_pointing(cx: &TestAppContext) {
@@ -52,7 +45,7 @@ fn closing_the_last_tab_can_open_home(cx: &mut TestAppContext) {
     assert_eq!(tab_names(cx).len(), 1);
     assert_eq!(
         shown_page(cx),
-        Some(rust_i18n::t!("home.title").into_owned()),
+        Some(t!("home.title").into_owned()),
         "the tab shows Home"
     );
     // Closing it again while Home shows leaves it be.

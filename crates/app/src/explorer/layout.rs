@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Layout math for the explorer pane, kept free of gpui state so it can be unit tested:
 //!
 //! - the Details columns' geometry ([`columns`]),
@@ -52,7 +56,7 @@ pub(super) fn row_pad_r() -> Pixels {
     theme::s_16()
 }
 /// Gap between Details columns. A column's divider sits in the middle of the gap after it.
-pub(super) fn col_gap() -> Pixels {
+pub(crate) fn col_gap() -> Pixels {
     theme::s_12()
 }
 /// Blank strip right of the columns, even when they fill the pane or scroll: there's always empty
